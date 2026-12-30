@@ -100,7 +100,8 @@ function Brands() {
 function Assign({ brand, onClose }: { brand: Brand; onClose: () => void }) {
   const l = useLookups(), { db } = l
   const options = db.partners.filter(p => p.status === 'active' && (!api.sample || p.brandIds.includes(brand.id)) && p.id !== brand.primaryPartnerId)
-  const [to, setTo] = useState(options[0]?.id ?? ''), [reason, setReason] = useState('')
+  const [picked, setTo] = useState(''), [reason, setReason] = useState('')
+  const to = options.some(x => x.id === picked) ? picked : options[0]?.id ?? ''
   const affected = db.orders.filter(o => isOpen(o) && o.lines.some(x => l.products.get(x.productId)?.brandId === brand.id))
   return (
     <Modal title={`Primary partner for ${brand.name}`} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={!to || reason.trim().length < 3} onClick={async () => (await run(api.assignBrand(brand.id, to, reason), 'Primary partner changed')) && onClose()}>Change partner</Button></>}>

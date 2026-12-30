@@ -174,8 +174,11 @@ function ModifyDialog({ o, l, onClose }: { o: Order; l: Lookups; onClose: () => 
 
 function RefundDialog({ o, onClose }: { o: Order; onClose: () => void }) {
   const [amount, setAmount] = useState(''), [reason, setReason] = useState('')
+  const me = useMe()!, { db } = useLookups()
+  // The server pays at once up to the limit, and always for the owner.
+  const waits = api.sample || (me.role !== 'owner' && +amount * 100 > db.settings.refunds.opsLimit)
   return (
-    <Modal title={`Refund for ${o.no}`} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={!(+amount > 0) || reason.trim().length < 3} onClick={async () => (await run(api.requestRefund(o.id, Math.round(+amount * 100), reason), 'Refund sent for approval')) && onClose()}>Send for approval</Button></>}>
+    <Modal title={`Refund for ${o.no}`} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={!(+amount > 0) || reason.trim().length < 3} onClick={async () => (await run(api.requestRefund(o.id, Math.round(+amount * 100), reason), waits ? 'Refund sent for approval' : 'Refund started')) && onClose()}>{waits ? 'Send for approval' : 'Refund now'}</Button></>}>
       <Field label="Amount in rupees" hint={`Order total ${inr(orderTotal(o))}`}><input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))} /></Field>
       <Field label="Reason"><textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} /></Field>
     </Modal>
@@ -194,7 +197,9 @@ function LocationDialog({ o, onClose }: { o: Order; onClose: () => void }) {
 function MoveDialog({ o, l, sub, onClose }: { o: Order; l: Lookups; sub: SubOrder; onClose: () => void }) {
   const line = o.lines[sub.lines[0] ?? 0], p = l.products.get(line.productId)!, brand = l.brands.get(p.brandId)!
   const options = l.db.partners.filter(x => x.id !== sub.partnerId && x.status === 'active' && x.brandIds.includes(p.brandId))
-  const [to, setTo] = useState(options[0]?.id ?? ''), [quote, setQuote] = useState(''), [reason, setReason] = useState(''), [ok, setOk] = useState(false)
+  const [picked, setTo] = useState(''), [quote, setQuote] = useState(''), [reason, setReason] = useState(''), [ok, setOk] = useState(false)
+  // Partners can arrive after the dialog opens, so fall back to the first one on offer.
+  const to = options.some(x => x.id === picked) ? picked : options[0]?.id ?? ''
   const f = l.db.offers.find(x => x.productId === p.id && x.partnerId === to)
   const net = quote ? Math.round(+quote * 100) : f?.net
   const paid = isPaid(o)

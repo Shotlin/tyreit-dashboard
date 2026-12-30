@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, CircleAlert, Clock, Inbox, X } from 'lucide-react'
@@ -7,8 +7,17 @@ import type { OrderStatus } from '../data/types'
 
 export type Tone = 'neutral' | 'good' | 'warn' | 'bad' | 'info' | 'brand'
 
-export function Button({ variant = 'soft', size, icon, children, className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'soft' | 'ghost' | 'danger'; size?: 'sm'; icon?: ReactNode }) {
-  return <button type="button" {...p} className={`btn ${variant} ${size ?? ''} ${className}`}>{icon}{children}</button>
+/** While a click is still saving, the button ignores further clicks, so nothing is sent twice. */
+export function Button({ variant = 'soft', size, icon, children, className = '', onClick, disabled, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'soft' | 'ghost' | 'danger'; size?: 'sm'; icon?: ReactNode }) {
+  const [busy, setBusy] = useState(false), lock = useRef(false)
+  const click = onClick && (async (e: MouseEvent<HTMLButtonElement>) => {
+    if (lock.current) return
+    const result: unknown = onClick(e)
+    if (!(result instanceof Promise)) return
+    lock.current = true; setBusy(true)
+    try { await result } finally { lock.current = false; setBusy(false) }
+  })
+  return <button type="button" {...p} onClick={click} disabled={disabled || busy} aria-busy={busy || undefined} className={`btn ${variant} ${size ?? ''} ${className}`}>{icon}{children}</button>
 }
 export const Badge = ({ tone = 'neutral', icon, children }: { tone?: Tone; icon?: ReactNode; children: ReactNode }) => <span className={`badge ${tone}`}>{icon}{children}</span>
 
