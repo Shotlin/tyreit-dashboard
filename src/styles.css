@@ -83,8 +83,22 @@ i.high { background: #e09400; }
 
 /* Logo */
 .logo { display: block; overflow: visible; }
-.logo .spin { animation: spin 5s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+/* The logo tyre: 12 pictures covering one tread block, so the loop has no seam. */
+.logo .roll { animation: logo-roll .25s step-end infinite; }
+@keyframes logo-roll {
+  0% { transform: translate(0px, 0px); }
+  8.333% { transform: translate(-256px, 0px); }
+  16.667% { transform: translate(-512px, 0px); }
+  25.000% { transform: translate(-768px, 0px); }
+  33.333% { transform: translate(-1024px, 0px); }
+  41.667% { transform: translate(-1280px, 0px); }
+  50.000% { transform: translate(0px, -256px); }
+  58.333% { transform: translate(-256px, -256px); }
+  66.667% { transform: translate(-512px, -256px); }
+  75.000% { transform: translate(-768px, -256px); }
+  83.333% { transform: translate(-1024px, -256px); }
+  91.667% { transform: translate(-1280px, -256px); }
+}
 
 /* Page pieces */
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
@@ -307,7 +321,7 @@ td strong { font-weight: 700; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001s !important; transition-duration: .001s !important; }
-  .logo .spin { animation: spin 5s linear infinite !important; }
+  .logo .roll { animation: logo-roll .25s step-end infinite !important; }
 }
 @media print {
   .side, .top, .table-tools, .table-foot, .page-head .row, .toasts { display: none !important; }
