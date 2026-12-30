@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, Clock, IndianRupee, PackageCheck, Truck, Undo2, Wrench, ClipboardList } from 'lucide-react'
-import { useMe } from '../data'
+import { api, useMe } from '../data'
 import { can } from '../data/roles'
 import { isPaid, SEGMENT_NAME } from '../data/rules'
 import type { Segment } from '../data/types'
@@ -134,7 +134,7 @@ export default function Overview() {
             ['Refund rate', `${k.refundRate}%`, k.refundRate, 3, true],
             ['Service attach rate', `${k.attach}%`, k.attach, 35, false],
             ['Repeat customers', `${k.repeat}%`, k.repeat, 20, false],
-          ] as [string, string, number, number, boolean][]).map(([label, shown, v, target, low]) => (
+          ] as [string, string, number, number, boolean][]).filter(([label]) => api.sample || label !== 'Stock accuracy').map(([label, shown, v, target, low]) => (
             <div key={label}><span className="stat-label">{label}</span><strong style={{ fontSize: 20 }}>{v < 0 ? 'Not measured' : shown}</strong>{v >= 0 && <Meter value={v} target={target} lowerIsBetter={low} />}<small className="muted">Target {low ? 'at most' : 'at least'} {target}{label.includes('time') ? ' min' : '%'}</small></div>
           ))}
           <div><span className="stat-label">Contribution per paid order</span><strong style={{ fontSize: 20 }}>{inr(k.perOrder)}</strong><small className="sub">Before driver, staff and marketing cost</small></div>

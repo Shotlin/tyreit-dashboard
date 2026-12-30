@@ -84,6 +84,8 @@ export type Order = {
   source: 'app' | 'web' | 'walk-in'
   timeline: { at: number; label: string; by: string }[]
   request?: ChangeRequest
+  /** From the server only: what the customer still owes, their vehicle and the invoices. */
+  due?: number; vehicle?: string; invoices?: { label: string; amount: number; number?: string; url?: string }[]
 }
 
 export type Refund = {

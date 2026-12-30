@@ -38,7 +38,7 @@ export default function OrderDetail() {
   return (
     <>
       <Link className="row muted" to="/orders"><ArrowLeft size={15} />Orders</Link>
-      <PageHeader title={o.no} sub={<span className="row wrap"><StatusBadge s={o.status} />{o.sameDay && <Badge tone="brand">Same day</Badge>}<Badge>{FULFIL[o.fulfilment]}</Badge><span>Placed {when(o.createdAt)}{api.sample && ` by ${o.source === 'app' ? 'app' : o.source === 'web' ? 'website' : 'walk-in'}`}</span>{o.deadlineAt && <Countdown due={o.deadlineAt} />}</span>}
+      <PageHeader title={o.no} sub={<span className="row wrap"><StatusBadge s={o.status} />{o.sameDay && <Badge tone="brand">Same day</Badge>}{!!o.due && isPaid(o) && <Badge tone="warn">{inr(o.due)} still to pay</Badge>}<Badge>{FULFIL[o.fulfilment]}</Badge><span>Placed {when(o.createdAt)}{api.sample && ` by ${o.source === 'app' ? 'app' : o.source === 'web' ? 'website' : 'walk-in'}`}</span>{o.deadlineAt && <Countdown due={o.deadlineAt} />}</span>}
         actions={act && (
           <>
             {changeable && <Button icon={<Pencil size={15} />} onClick={() => setDialog('modify')}>Modify order</Button>}
@@ -105,6 +105,8 @@ export default function OrderDetail() {
               {money.map(e => <tr key={e.id}><td>{cap(e.type)}<span className="sub">{e.note}</span></td><td className="muted hide-sm">{dateTime(e.at)}</td><td className="num">{inr(e.amount)}</td></tr>)}
               {refunds.map(r => <tr key={r.id}><td><Badge tone={r.status === 'processed' ? 'good' : r.status === 'rejected' ? 'neutral' : 'warn'}>Refund {r.status.replace('_', ' ')}</Badge><span className="sub">{r.reason}{r.requestedBy && ` · asked by ${r.requestedBy}`}</span></td><td className="muted hide-sm">{dateTime(r.at)}</td><td className="num">{inr(r.amount)}</td></tr>)}
             </tbody></table></div>
+            {!!o.invoices?.length && <div className="table-scroll"><table><tbody>{o.invoices.map((v, i) => <tr key={i}><td>{v.url ? <a className="link" href={v.url} target="_blank" rel="noreferrer">{v.label}</a> : v.label}<span className="sub">{v.number ?? 'No number yet'}</span></td><td className="num">{inr(v.amount)}</td></tr>)}</tbody></table></div>}
+            {!!o.due && isPaid(o) && <Note tone="warn">{inr(o.due)} is still to pay. The customer pays it in their app.</Note>}
             {!money.length && !refunds.length && <Empty title={isPaid(o) ? 'Paid. Ledger entries are shown to owner and accounts.' : 'No money taken yet'} />}
           </Card>
         </div>
@@ -112,7 +114,7 @@ export default function OrderDetail() {
         <div className="stack">
           <Card title="Customer">
             <div className="stack">
-              <Facts items={[['Name', can(me.role, 'customers.view') ? <Link className="link" to={`/customers?customer=${c.id}`}>{c.name}</Link> : c.name], ['Phone', c.phone], ['Address', o.address || 'Not sent to the dashboard'], ['Promised by', when(o.promisedAt)], ['Vehicle', c.vehicles.map(v => `${v.model} ${v.year} · ${v.reg}`).join(', ') || '—']]} />
+              <Facts items={[['Name', can(me.role, 'customers.view') ? <Link className="link" to={`/customers?customer=${c.id}`}>{c.name}</Link> : c.name], ['Phone', c.phone], ['Address', o.address || 'Not sent to the dashboard'], ['Promised by', when(o.promisedAt)], ['Vehicle', o.vehicle ?? (c.vehicles.map(v => `${v.model} ${v.year} · ${v.reg}`).join(', ') || '—')]]} />
               <div className="row wrap">
                 <a className="btn sm" href={`tel:${c.phone.replaceAll(' ', '')}`}><Phone size={14} />Call</a>
                 {c.consent.whatsapp && <a className="btn sm" target="_blank" rel="noreferrer" href={`https://wa.me/${c.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Tyre It: about your order ${o.no}`)}`}><MessageCircle size={14} />WhatsApp</a>}

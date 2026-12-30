@@ -81,6 +81,7 @@ export function createServerApi(base: string): DashboardApi {
       ['coupons', false, items('/v1/admin/coupons')],
     ]
     if (role !== 'accounts') office.push(['customers', false, () => http.all('/v1/admin/customers', 2000)], ['tasks', true, items('/v1/admin/tasks')], ['drivers', false, items('/v1/admin/drivers')], ['jobs', true, items('/v1/admin/jobs')])
+    if (role === 'ops') office.push(['directory', false, items('/v1/admin/staff/directory')])
     if (role !== 'ops') office.push(['ledger', false, () => http.all('/v1/admin/finance/ledger', 5000)], ['settlements', false, items('/v1/admin/finance/settlements')])
     if (role === 'owner') office.push(['staff', false, items('/v1/admin/staff')], ['audit', false, () => http.all('/v1/admin/audit', 500)])
     return office
@@ -161,7 +162,7 @@ export function createServerApi(base: string): DashboardApi {
         commissionPct: 0, terms: p.commissionTerms ?? '', settlementDays: p.settlementDays, slaMinutes: p.slaMinutes, accountRef: p.payoutAccountRef ?? '', warrantyNote: '',
         joinedAt: ms(p.createdAt),
         // -1: the server does not measure this yet.
-        score: { acceptance: tried ? Math.round((p.stats.accepted / tried) * 100) : -1, confirmMins: -1, onTime: -1, stockAccuracy: -1, returnRate: -1 },
+        score: { acceptance: tried ? Math.round((p.stats.accepted / tried) * 100) : -1, confirmMins: p.stats.avgAcceptMinutes ?? -1, onTime: p.stats.readyOnTimePercent ?? -1, stockAccuracy: -1, returnRate: -1 },
       }
     })
 
@@ -185,16 +186,15 @@ export function createServerApi(base: string): DashboardApi {
       createdBy: '', note: '',
     }))
 
+    const addressText = (a: any) => a ? [a.line, a.landmark, (raw.localities ?? []).find((x: any) => x.id === a.localityId)?.name, a.pin].filter(Boolean).join(', ') : ''
     const listing = new Map(out.offers.map(o => [`${o.productId}|${o.partnerId}`, o.id]))
     const changes: any[] = raw.changes ?? []
     out.orders = (raw.orders ?? []).map((o: any): T.Order => {
       const lines: T.OrderLine[] = []
       const subOrders: T.SubOrder[] = o.parts.map((part: any) => {
-        const value = part.lines.reduce((t: number, l: any) => t + l.unitPricePaise * l.qty, 0) || 1
         const at = part.lines.map((l: any) => lines.push({
           id: l.id, productId: l.productId, offerId: listing.get(`${l.productId}|${part.partnerId}`) ?? '', qty: l.qty, unit: l.unitPricePaise,
-          // The server gives the partner's net for the whole part; it is shared across lines by value.
-          net: Math.round((part.netPaise * l.unitPricePaise) / value), mrp: l.mrpPaise,
+          net: l.unitNetPaise, mrp: l.mrpPaise,
         }) - 1)
         return {
           id: part.id, partnerId: part.partnerId, lines: at, status: part.status, held: part.held, rejectReason: part.rejectReason ?? undefined,
@@ -203,12 +203,14 @@ export function createServerApi(base: string): DashboardApi {
       })
       const createdAt = ms(o.createdAt)
       const request = changes.filter(x => x.orderId === o.id).sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0]
-      const task = (raw.tasks ?? []).find((t: any) => t.orderId === o.id && (t.type === 'tyre_delivery' || t.type === 'vehicle_return'))
       return {
         id: o.id, no: o.number, customerId: o.customer.id, createdAt, status: o.status, fulfilment: o.service,
         sameDay: o.date === day(createdAt), promisedAt: slotAt(o.date, o.slot),
         deadlineAt: o.status === 'awaiting_confirmation' ? createdAt + out.settings.sla.confirmMin * MIN : null,
-        localityId: '', address: task?.to ?? '', lines, subOrders,
+        localityId: o.address?.localityId ?? '', address: addressText(o.address), lines, subOrders,
+        location: o.location ? { lat: o.location.lat, lng: o.location.lng, source: 'app' as const, at: createdAt } : undefined,
+        vehicle: o.vehicle ? [o.vehicle.label, o.vehicle.year, o.vehicle.plate].filter(Boolean).join(' · ') : undefined,
+        due: o.duePaise, invoices: o.invoices.map((v: any) => ({ label: v.label, amount: v.amountPaise, number: v.number ?? undefined, url: v.url ?? undefined })),
         fees: { delivery: o.service === 'delivery' ? o.bill.serviceFeePaise : 0, pickup: o.service === 'pickup' ? o.bill.serviceFeePaise : 0, services: o.bill.fittingPaise + o.bill.extrasPaise },
         discount: o.bill.couponPaise ?? 0,
         payment: { status: o.paymentStatus, method: '', ref: '', paidAt: ms(o.events.find((e: any) => e.code === 'paid')?.at) || undefined },
@@ -235,7 +237,9 @@ export function createServerApi(base: string): DashboardApi {
     const staff: any[] = raw.staff ?? []
     out.staff = staff.length
       ? staff.filter(u => ROLE[u.role]).map(u => ({ ...staffFrom(u), active: u.active, refundLimit: u.refundLimitPaise ?? (u.role === 'owner' ? Number.MAX_SAFE_INTEGER : u.role === 'ops' ? out.settings.refunds.opsLimit : 0), lastSeen: null }))
-      : [me]
+      : raw.directory
+        ? raw.directory.filter((u: any) => ROLE[u.role]).map((u: any): T.Staff => ({ id: u.id, name: u.name ?? 'Staff', role: ROLE[u.role], phone: u.id === me.id ? me.phone : '', email: '', active: u.active, mfa: false, refundLimit: u.role === 'ops' ? out.settings.refunds.opsLimit : 0, lastSeen: null }))
+        : [me]
 
     out.refunds = (raw.refunds ?? []).map((r: any): T.Refund => ({ id: r.id, orderId: r.orderId, amount: r.amountPaise, reason: r.reason, at: ms(r.createdAt), status: r.status, requestedBy: '' }))
 
@@ -259,7 +263,6 @@ export function createServerApi(base: string): DashboardApi {
     out.tasks = (raw.tasks ?? []).map((t: any): T.Task => {
       const got = t.proofs.find((p: any) => p.status === 'collected' && p.odometerKm != null)
       const failed = [...t.proofs].reverse().find((p: any) => p.status === 'failed')
-      const order = out.orders.find(o => o.id === t.orderId)
       return {
         id: t.id, type: t.type, status: t.status, orderId: t.orderId, orderNo: t.orderNumber, driverId: t.driverId ?? undefined,
         scheduledAt: slotAt(...(t.scheduledFor.split(' ') as [string, string])), localityId: '', km: -1, otp: '',
@@ -267,7 +270,7 @@ export function createServerApi(base: string): DashboardApi {
         failReason: t.status === 'failed' ? failed?.notes ?? undefined : undefined,
         contact: { name: t.contact?.name ?? 'Customer', phone: t.contact?.phone ?? '' }, from: t.from, to: t.to,
         point: t.lat != null ? { lat: t.lat, lng: t.lng } : undefined, notes: t.notes ?? undefined,
-        items: order?.lines.map(l => `${l.qty} × ${out.products.find(p => p.id === l.productId)?.name ?? 'tyre'}`).join(', '),
+        items: t.items.map((i: any) => `${i.qty} × ${i.name.includes(i.size) ? i.name : `${i.name} ${i.size}`}${i.type === 'tube' ? ' (tube)' : ''}`).join(', '),
       }
     })
 
@@ -285,19 +288,15 @@ export function createServerApi(base: string): DashboardApi {
       const missed = j.status === 'cancelled' && j.notes?.startsWith('Did not arrive')
       return {
         id: j.id, orderId: j.orderId ?? undefined, customerId: order?.customerId ?? '',
-        customer: { name: j.walkIn?.name ?? person?.name ?? 'App customer', phone: j.walkIn?.phone ?? person?.phone ?? '' },
+        customer: { name: j.walkIn?.name ?? j.customerName ?? person?.name ?? 'App customer', phone: j.walkIn?.phone ?? person?.phone ?? '' },
         bay: parseInt(j.bay ?? '', 10) || 0, techId: j.technicianId ?? '', technicianName: j.technicianName ?? undefined,
         start: slotAt(j.date, j.slot), minutes: 45,
         status: missed ? 'no_show' : j.refusedFitmentReason && j.status !== 'completed' ? 'refused' : j.status,
-        vehicle: { reg: j.walkIn?.vehicle ?? order?.no ?? `Job ${j.id.slice(-5)}`, model: '', year: 0, odometer: j.odometerKm ?? 0 },
+        vehicle: { reg: j.walkIn?.vehicle ?? j.vehicle ?? order?.no ?? `Job ${j.id.slice(-5)}`, model: '', year: 0, odometer: j.odometerKm ?? 0 },
         preCheck: j.notes ?? '', fitmentChecked: j.fitmentVerified, signedOff: !!j.signedOffAt,
         services: j.lines.map((l: any) => ({ serviceId: l.id, name: l.name, qty: l.qty, price: l.qty ? Math.round(l.pricePaise / l.qty) : 0, free: l.pricePaise === 0, approved: l.approval === 'pending' ? null : l.approval !== 'declined' })),
       }
     })
-    // Operations cannot list staff, so technicians already on jobs can still be picked.
-    if (!staff.length) for (const j of out.jobs) if (j.techId && j.technicianName && !out.staff.some(x => x.id === j.techId)) {
-      out.staff.push({ id: j.techId, name: j.technicianName, role: 'workshop', phone: '', email: '', active: true, mfa: false, refundLimit: 0, lastSeen: null })
-    }
 
     out.tickets = (raw.tickets ?? []).map((t: any): T.Ticket => ({
       id: t.id, no: t.number, orderId: t.orderId ?? undefined, customerId: out.orders.find(o => o.id === t.orderId)?.customerId ?? '',

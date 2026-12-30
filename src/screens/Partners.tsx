@@ -206,7 +206,9 @@ export function PartnerDetail() {
         <Stat label="Payable, not yet paid" value={inr(owed)} />
         <Stat label="Accepts orders" value={score(p.score.acceptance, '%')} />
         <Stat label="Confirms in" value={score(p.score.confirmMins, ' min')} hint={`Limit ${p.slaMinutes} min`} />
-        <Stat label="On time / accurate stock" value={p.score.onTime > 0 ? `${p.score.onTime}% / ${p.score.stockAccuracy}%` : '—'} hint={p.score.onTime > 0 ? `${p.score.returnRate}% returns` : undefined} />
+        {api.sample
+          ? <Stat label="On time / accurate stock" value={p.score.onTime > 0 ? `${p.score.onTime}% / ${p.score.stockAccuracy}%` : '—'} hint={p.score.onTime > 0 ? `${p.score.returnRate}% returns` : undefined} />
+          : <Stat label="Ready on time" value={score(p.score.onTime, '%')} />}
       </div>
       <div className="two">
         <Card title="Verification">

@@ -17,12 +17,12 @@ export function createHttp(base: string, onSignedOut: () => void) {
     try { next ? sessionStorage.setItem(KEY, JSON.stringify(next)) : sessionStorage.removeItem(KEY) } catch { /* private mode: signed in until reload */ }
   }
 
-  async function send(method: string, path: string, body?: unknown, file?: File): Promise<Response> {
+  async function send(method: string, path: string, body?: unknown, file?: File, key?: string): Promise<Response> {
     const headers: Record<string, string> = {}
     if (session) headers.authorization = `Bearer ${session.accessToken}`
     if (file) headers['content-type'] = file.type || 'image/jpeg'
     else if (body !== undefined) headers['content-type'] = 'application/json'
-    if (method === 'POST') headers['idempotency-key'] = crypto.randomUUID()
+    if (key) headers['idempotency-key'] = key
     try {
       return await fetch(base + path, { method, headers, body: file ?? (body === undefined ? undefined : JSON.stringify(body)) })
     } catch {
@@ -33,7 +33,7 @@ export function createHttp(base: string, onSignedOut: () => void) {
   function refresh(): Promise<boolean> {
     refreshing ??= (async () => {
       if (!session) return false
-      const r = await send('POST', '/v1/auth/refresh', { refreshToken: session.refreshToken })
+      const r = await send('POST', '/v1/auth/refresh', { refreshToken: session.refreshToken }, undefined, crypto.randomUUID())
       if (!r.ok) return false
       const t = await r.json()
       save({ ...session, accessToken: t.accessToken, refreshToken: t.refreshToken })
@@ -43,9 +43,17 @@ export function createHttp(base: string, onSignedOut: () => void) {
   }
 
   async function request<T = any>(method: string, path: string, body?: unknown, file?: File): Promise<T> {
-    let r = await send(method, path, body, file)
+    // One key for the whole action: a repeat of the same request never pays or books twice.
+    const key = method === 'POST' ? crypto.randomUUID() : undefined
+    const go = () => send(method, path, body, file, key)
+    let r = await go()
+    if (r.status === 503) {
+      // The server could not reach its database. It says how long to wait; try once more.
+      await new Promise(done => setTimeout(done, Math.min(Number(r.headers.get('retry-after')) || 2, 5) * 1000))
+      r = await go()
+    }
     if (r.status === 401 && session && !path.startsWith('/v1/auth/')) {
-      if (await refresh()) r = await send(method, path, body, file)
+      if (await refresh()) r = await go()
       if (r.status === 401) { save(null); onSignedOut() }
     }
     const data = await r.json().catch(() => null)
