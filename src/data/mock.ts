@@ -2,8 +2,8 @@
    It applies the same checks the backend must, so the screens behave like the real thing. */
 import type { DashboardApi } from './api'
 import { can, type Cap } from './roles'
-import { R, canMove, changeDifference, contentWarnings, nearestPartner, orderTotal, parseLocation, refundAllowed, resolvePrice, sameDayPromise } from './rules'
-import { DB_VERSION, seed } from './seed'
+import { NEXT, R, canMove, changeDifference, contentWarnings, nearestPartner, orderTotal, parseLocation, refundAllowed, resolvePrice, sameDayPromise } from './rules'
+import { DB_VERSION, seed, taskFacts } from './seed'
 import type * as T from './types'
 
 const KEY = 'tyreit.dash.db', WHO = 'tyreit.dash.user', MIN = 60000
@@ -91,6 +91,11 @@ export function createMockApi(): DashboardApi {
     if (amount > paidAmount(o) - refunded(o)) fail(`Only ${inr(Math.max(0, paidAmount(o) - refunded(o)))} is left to refund on ${o.no}.`)
     db.refunds = [{ id: uid('rf'), orderId: o.id, amount, reason, at: Date.now(), status: 'awaiting_approval', requestedBy: u.name }, ...db.refunds]
   }
+  const newTask = (o: T.Order, type: T.TaskType, hours: number): T.Task => {
+    const loc = must(db.localities.find(x => x.id === o.localityId), 'Locality'), c = must(db.customers.find(x => x.id === o.customerId), 'Customer')
+    const items = o.lines.map(l => `${l.qty} × ${product(l.productId).name} ${product(l.productId).size}`).join(', ')
+    return { ...taskFacts(type, o, c, loc, partner(o.subOrders[0].partnerId), items), id: uid('t'), type, orderId: o.id, status: 'open', scheduledAt: Date.now() + hours * 60 * MIN, localityId: loc.id, km: Math.round((nearestPartner(loc, db.partners)?.km ?? 0) * 10) / 10, otp: String(1000 + Math.floor(Math.random() * 9000)) }
+  }
   const dropTasks = (o: T.Order) => { db.tasks = db.tasks.filter(t => t.orderId !== o.id || t.status === 'completed') }
 
   function cancel(u: T.Staff, o: T.Order, reason: string) {
@@ -130,6 +135,7 @@ export function createMockApi(): DashboardApi {
   sync()
 
   const api: DashboardApi = {
+    sample: true,
     snapshot: () => db,
     subscribe: l => { listeners.add(l); return () => void listeners.delete(l) },
     refresh: commit,
@@ -145,6 +151,24 @@ export function createMockApi(): DashboardApi {
     },
     signOut() { store.set(WHO, null, 'session'); commit() },
 
+    steps: o => (NEXT[o.status] ?? []).filter(s => s !== 'confirmed' && s !== 'cancelled' && s !== 'expired'),
+    async releasePart() { fail('Nothing is being held on sample data.') },
+    async previewModify(id, opt) {
+      const o = order(id), line = o.lines[0], next = product(opt.productId), old = product(line.productId)
+      const f = must(db.offers.find(x => x.productId === next.id), 'A listing for that product')
+      const sizeChanged = next.size !== old.size
+      const unit = sizeChanged || next.id !== old.id ? resolvePrice(next, f, db.rules, db.settings).price : line.unit
+      const same = changeDifference(line.unit, unit, Math.min(line.qty, opt.qty), sizeChanged)
+      const delta = same.toPay - same.toRefund + (opt.qty - line.qty) * (sizeChanged ? unit : line.unit)
+      return { delta, message: sizeChanged ? 'A different size: the customer pays or gets back the price difference.' : 'Changing is free. Only more or fewer tyres change the total.' }
+    },
+    async completeRequest(id, note) {
+      const u = need('orders.act'), o = order(id), r = reasoned(note)
+      if (o.request?.status !== 'approved') fail('Only an approved request can be completed.')
+      o.request = { ...o.request!, status: 'completed' }
+      stamp(o, `Request completed: ${r}`, u.name)
+      commit()
+    },
     async advanceOrder(id, to) {
       const u = need('orders.act'), o = order(id)
       if (to === 'confirmed') fail('Payment is only confirmed by the payment provider.')
@@ -179,11 +203,7 @@ export function createMockApi(): DashboardApi {
       post(o, 'delivery_income', o.fees.delivery + o.fees.pickup, 'Delivery and pickup fees')
       post(o, 'service_income', o.fees.services, 'Workshop services')
       post(o, 'gateway_fee', -Math.round((total * db.settings.pricing.gatewayPct) / 100), 'Payment provider fee')
-      const loc = must(db.localities.find(x => x.id === o.localityId), 'Locality')
-      db.tasks = [...db.tasks, {
-        id: uid('t'), type: o.fulfilment === 'delivery' ? 'tyre_delivery' : o.fulfilment === 'pickup' ? 'vehicle_pickup' : 'tyre_transfer', orderId: o.id,
-        status: 'open', scheduledAt: p.earliest, localityId: loc.id, km: Math.round((nearestPartner(loc, db.partners)?.km ?? 0) * 10) / 10, otp: String(1000 + Math.floor(Math.random() * 9000)),
-      }]
+      db.tasks = [...db.tasks, { ...newTask(o, o.fulfilment === 'delivery' ? 'tyre_delivery' : o.fulfilment === 'pickup' ? 'vehicle_pickup' : 'tyre_transfer', 0), scheduledAt: p.earliest }]
       log(u, 'Payments', 'Simulated provider confirmation', o.no, { after: inr(total) })
       commit()
     },
@@ -250,8 +270,7 @@ export function createMockApi(): DashboardApi {
         if (q.kind === 'cancel') cancel(u, o, q.note)
         else if (q.kind === 'modify') modify(u, o, q.newProductId ?? o.lines[0].productId, q.newQty ?? o.lines[0].qty, r)
         else {
-          const loc = must(db.localities.find(x => x.id === o.localityId), 'Locality')
-          db.tasks = [...db.tasks, { id: uid('t'), type: 'tyre_transfer', orderId: o.id, status: 'open', scheduledAt: Date.now() + 3 * 60 * MIN, localityId: loc.id, km: Math.round((nearestPartner(loc, db.partners)?.km ?? 0) * 10) / 10, otp: String(1000 + Math.floor(Math.random() * 9000)) }]
+          db.tasks = [...db.tasks, newTask(o, 'tyre_transfer', 3)]
           stamp(o, `${q.kind === 'return' ? 'Return' : 'Replacement'} approved at no charge. Pickup to be assigned.`, u.name)
         }
       } else stamp(o, `Request to ${q.kind} declined: ${r}`, u.name)
@@ -423,6 +442,13 @@ export function createMockApi(): DashboardApi {
       log(u, 'Catalogue', 'Approved import', b.file, { after: `${b.products.length} products` })
       commit()
     },
+    async rejectImport(id) {
+      const u = need('catalogue.edit'), b = must(db.imports.find(x => x.id === id), 'Import')
+      if (b.status !== 'staged') fail('This import is not waiting for approval.')
+      b.status = 'rejected'
+      log(u, 'Catalogue', 'Rejected import', b.file)
+      commit()
+    },
     async rollbackImport(id, reason) {
       const u = need('catalogue.edit'), b = must(db.imports.find(x => x.id === id), 'Import'), r = reasoned(reason)
       if (b.status === 'approved') {
@@ -533,6 +559,14 @@ export function createMockApi(): DashboardApi {
       log(u, 'Logistics', `Task ${status.replaceAll('_', ' ')}`, o.no, { reason: extra?.failReason })
       commit()
     },
+    async saveDriver(d) {
+      const u = need('logistics')
+      if (!d.licenceNo.trim()) fail('Enter the licence number.')
+      db.drivers = db.drivers.map(x => (x.id === d.id ? d : x))
+      log(u, 'Logistics', 'Saved driver papers', d.name)
+      commit()
+    },
+    async decideOffer() { fail('Nothing is waiting for approval on sample data.') },
     async saveLocality(l) {
       const u = need('logistics')
       if (!l.name.trim() || !/^\d{6}$/.test(l.pin)) fail('Give a name and a 6-digit PIN.')
@@ -558,10 +592,16 @@ export function createMockApi(): DashboardApi {
       commit()
     },
 
-    async createJob(job) {
-      const u = need('workshop')
+    async slots() { return ['09:00', '10:00', '11:00', '12:00', '14:00', '15:00', '16:00', '17:00'] },
+    async createJob(input) {
+      const u = need('workshop'), c = must(db.customers.find(x => x.id === input.customerId), 'Customer'), fit = must(db.services.find(x => x.id === 'fitting'), 'Fitting service')
+      const job = {
+        customerId: c.id, customer: { name: c.name, phone: c.phone }, bay: input.bay, techId: input.techId, start: new Date(`${input.date}T${input.slot}`).getTime(), minutes: 45,
+        vehicle: { ...c.vehicles[0], odometer: 0 }, services: [{ serviceId: fit.id, qty: input.tyres, price: fit.price, free: !c.firstOfferUsed, approved: true }],
+      }
+      if (!job.start) fail('Choose a date and time.')
       const end = job.start + job.minutes * MIN
-      const overlap = (j: T.Job) => !['completed', 'no_show', 'refused'].includes(j.status) && j.start < end && j.start + j.minutes * MIN > job.start
+      const overlap = (j: T.Job) => !['completed', 'no_show', 'refused', 'cancelled'].includes(j.status) && j.start < end && j.start + j.minutes * MIN > job.start
       if (db.jobs.some(j => j.bay === job.bay && overlap(j))) fail(`Bay ${job.bay} is taken at that time.`)
       if (db.jobs.some(j => j.techId === job.techId && overlap(j))) fail('That technician has another job then.')
       db.jobs = [...db.jobs, { ...job, id: uid('j'), status: 'scheduled', fitmentChecked: false, signedOff: false, preCheck: '' }]
@@ -572,6 +612,10 @@ export function createMockApi(): DashboardApi {
       const u = me() ?? fail('Please sign in again.'), j = must(db.jobs.find(x => x.id === id), 'Job')
       if (!can(u.role, 'workshop') && !(u.role === 'workshop' && j.techId === u.id)) fail('This job is not yours.')
       if (patch.status === 'in_progress' && !(patch.fitmentChecked ?? j.fitmentChecked)) fail('Check that the tyres fit the vehicle before starting.')
+      const end = j.start + j.minutes * MIN
+      const busy = (same: (x: T.Job) => boolean) => db.jobs.some(x => x.id !== j.id && same(x) && !['completed', 'no_show', 'refused', 'cancelled'].includes(x.status) && x.start < end && x.start + x.minutes * MIN > j.start)
+      if (patch.bay && patch.bay !== j.bay && busy(x => x.bay === patch.bay)) fail(`Bay ${patch.bay} is taken at that time.`)
+      if (patch.techId && patch.techId !== j.techId && busy(x => x.techId === patch.techId)) fail('That technician has another job then.')
       Object.assign(j, patch)
       if (patch.status === 'refused') raise({ id: 'ref-' + j.id, type: 'wrong_tyre', title: 'Fitment refused in the workshop', detail: j.preCheck || 'See the job card', severity: 'critical', link: '/workshop' }, 120)
       if (patch.status === 'no_show') raise({ id: 'noshow-' + j.id, type: 'missed_appointment', title: 'Appointment missed', detail: `${j.vehicle.reg} did not arrive`, severity: 'normal', link: '/workshop' }, 480)
@@ -664,6 +708,17 @@ export function createMockApi(): DashboardApi {
       log(u, 'Finance', `Settlement ${status.replace('_', ' ')}`, partner(s.partnerId).name, { before, after: `${status}, ${inr(s.amount)}` })
       commit()
     },
+    async reconcile() {
+      need('finance.view')
+      return { checked: db.ledger.filter(e => e.type === 'charge').length, issues: db.mismatches.filter(m => m.status === 'open').map(m => ({ kind: m.what, ref: order(m.orderId).no, detail: `Gateway ${inr(m.gateway)}, ledger ${inr(m.ledger)}` })) }
+    },
+    async postAdjustment(a) {
+      const u = need('finance.prepare'), o = must(db.orders.find(x => x.no.toLowerCase() === a.orderNo.trim().toLowerCase()), 'Order'), r = reasoned(a.reason)
+      if (!(a.amount > 0)) fail('Enter an amount above zero.')
+      post(o, 'adjustment', a.amount, `${a.debit} to ${a.credit}: ${r}`, a.partnerId)
+      log(u, 'Finance', 'Posted adjustment entry', o.no, { reason: r, after: inr(a.amount) })
+      commit()
+    },
     async adjustMismatch(id, note) {
       const u = need('finance.prepare'), m = must(db.mismatches.find(x => x.id === id), 'Mismatch'), r = reasoned(note), o = order(m.orderId)
       if (m.status !== 'open') fail('Already adjusted.')
@@ -681,6 +736,7 @@ export function createMockApi(): DashboardApi {
       db.staff = [...db.staff, { ...s, id: uid('u'), active: true, mfa: ['owner', 'ops', 'accounts'].includes(s.role), lastSeen: null, invitedAt: Date.now() }]
       log(u, 'People', 'Invited', `${s.name} as ${s.role}`)
       commit()
+      return null
     },
     async setStaff(id, patch, reason) {
       const u = need('team'), s = must(db.staff.find(x => x.id === id), 'Person'), r = reasoned(reason)

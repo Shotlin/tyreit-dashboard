@@ -19,6 +19,8 @@ export const KYC: [KycKey, string, string][] = [
   ['pickupLocation', 'Pickup location', 'Address and map point checked'],
 ]
 const STATUS: Record<Partner['status'], [string, Tone]> = { active: ['Active', 'good'], pending_review: ['Under review', 'warn'], suspended: ['Suspended', 'neutral'], rejected: ['Rejected', 'bad'] }
+/** A score as text, or a dash when it is not measured (sample data uses 0, the server -1). */
+const score = (n: number, unit: string) => ((api.sample ? n > 0 : n >= 0) ? `${n}${unit}` : '—')
 export const PartnerBadge = ({ p }: { p: Partner }) => <Badge tone={STATUS[p.status][1]}>{STATUS[p.status][0]}</Badge>
 
 export default function Partners() {
@@ -50,9 +52,9 @@ export default function Partners() {
               { key: 'phone', label: 'Contact', value: p => p.phone, hide: 'sm' },
               { key: 'brands', label: 'Brands', value: p => p.brandIds.map(b => l.brands.get(b)?.name).join(', '), hide: 'md' },
               { key: 'role', label: 'Role', value: p => cap(p.role), hide: 'sm' },
-              { key: 'accept', label: 'Accepts', num: true, value: p => p.score.acceptance, render: p => (p.score.acceptance ? `${p.score.acceptance}%` : '—') },
-              { key: 'confirm', label: 'Confirms in', num: true, value: p => p.score.confirmMins, render: p => (p.score.confirmMins ? `${p.score.confirmMins} min` : '—'), hide: 'md' },
-              { key: 'ontime', label: 'On time', num: true, value: p => p.score.onTime, render: p => (p.score.onTime ? `${p.score.onTime}%` : '—'), hide: 'md' },
+              { key: 'accept', label: 'Accepts', num: true, value: p => p.score.acceptance, render: p => score(p.score.acceptance, '%') },
+              { key: 'confirm', label: 'Confirms in', num: true, value: p => p.score.confirmMins, render: p => score(p.score.confirmMins, ' min'), hide: 'md' },
+              { key: 'ontime', label: 'On time', num: true, value: p => p.score.onTime, render: p => score(p.score.onTime, '%'), hide: 'md' },
               { key: 'status', label: 'State', value: p => STATUS[p.status][0], render: p => <PartnerBadge p={p} /> },
             ]} />
         </Card>
@@ -88,7 +90,7 @@ function Brands() {
         </table></div>
       </Card>
       <Card title="Assignment history">
-        <ul className="timeline">{db.brands.flatMap(b => b.history.map(h => ({ ...h, brand: b.name }))).sort((a, b) => b.at - a.at).map((h, i) => <li key={i}>{h.brand} → {l.partners.get(h.partnerId ?? '')?.name ?? 'none'}<small>{date(h.at)} · {h.by} · {h.note}</small></li>)}</ul>
+        <ul className="timeline">{db.brands.flatMap(b => b.history.map(h => ({ ...h, brand: b.name }))).sort((a, b) => b.at - a.at).map((h, i) => <li key={i}>{h.brand} → {l.partners.get(h.partnerId ?? '')?.name ?? 'none'}<small>{[date(h.at), h.by, h.note].filter(Boolean).join(' · ')}</small></li>)}</ul>
       </Card>
       {edit && <Assign brand={edit} onClose={() => setEdit(null)} />}
     </div>
@@ -97,7 +99,7 @@ function Brands() {
 
 function Assign({ brand, onClose }: { brand: Brand; onClose: () => void }) {
   const l = useLookups(), { db } = l
-  const options = db.partners.filter(p => p.status === 'active' && p.brandIds.includes(brand.id) && p.id !== brand.primaryPartnerId)
+  const options = db.partners.filter(p => p.status === 'active' && (!api.sample || p.brandIds.includes(brand.id)) && p.id !== brand.primaryPartnerId)
   const [to, setTo] = useState(options[0]?.id ?? ''), [reason, setReason] = useState('')
   const affected = db.orders.filter(o => isOpen(o) && o.lines.some(x => l.products.get(x.productId)?.brandId === brand.id))
   return (
@@ -108,7 +110,7 @@ function Assign({ brand, onClose }: { brand: Brand; onClose: () => void }) {
           <Field label="New primary partner"><select value={to} onChange={e => setTo(e.target.value)}>{options.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
           <Field label="Reason"><textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} /></Field>
         </>
-      ) : <Empty title={`No other active partner carries ${brand.name}`} hint="Onboard and approve one first." />}
+      ) : <Empty title={api.sample ? `No other active partner carries ${brand.name}` : 'No other active partner'} hint="Onboard and approve one first." />}
       <div>
         <strong>{affected.length} open order{affected.length === 1 ? '' : 's'} keep their current seller and price.</strong>
         <div className="row wrap" style={{ marginTop: 6 }}>{affected.slice(0, 12).map(o => <Link key={o.id} className="chip" to={`/orders/${o.id}`}>{o.no}</Link>)}</div>
@@ -117,17 +119,17 @@ function Assign({ brand, onClose }: { brand: Brand; onClose: () => void }) {
   )
 }
 
-const BLANK: NewPartner = { name: '', gstin: '', contactName: '', phone: '+91 ', address: '', localityId: 'l-civil', lat: 25.4484, lng: 78.5685, brandIds: [], role: 'primary', commissionPct: 8, settlementDays: 2, slaMinutes: 20, accountRef: '', warrantyNote: '', kyc: { entity: false, gst: false, dealership: false, paymentKyc: false, pickupLocation: false } }
+const BLANK: NewPartner = { name: '', gstin: '', contactName: '', phone: '+91 ', address: '', localityId: '', lat: 25.4484, lng: 78.5685, brandIds: [], role: 'primary', commissionPct: 8, settlementDays: 2, slaMinutes: 20, accountRef: '', warrantyNote: '', kyc: { entity: false, gst: false, dealership: false, paymentKyc: false, pickupLocation: false } }
 const STEPS = ['Business', 'Location', 'Brands', 'Terms', 'Checks', 'Review']
 
 function Onboard({ onClose }: { onClose: () => void }) {
   const l = useLookups(), { db } = l, go = useNavigate()
-  const [step, setStep] = useState(0), [p, setP] = useState<NewPartner>(BLANK)
+  const [step, setStep] = useState(0), [p, setP] = useState<NewPartner>(() => { const x = db.localities[0]; return x ? { ...BLANK, localityId: x.id, lat: x.lat, lng: x.lng } : BLANK })
   const set = (patch: Partial<NewPartner>) => setP(x => ({ ...x, ...patch }))
   const problem = [
     !p.name.trim() || !p.contactName.trim() ? 'Business name and contact person are required.' : !/^\+?[\d ]{10,16}$/.test(p.phone.trim()) ? 'Enter the contact number customers will see.' : '',
     !p.address.trim() ? 'Enter the address.' : '',
-    !p.brandIds.length ? 'Choose at least one brand.' : '',
+    api.sample && !p.brandIds.length ? 'Choose at least one brand.' : '',
     !(p.commissionPct >= 0 && p.commissionPct < 100 && p.settlementDays >= 0 && p.slaMinutes > 0) ? 'Check the commercial terms.' : '',
     '', '',
   ][step]
@@ -146,7 +148,7 @@ function Onboard({ onClose }: { onClose: () => void }) {
           <Field label="GSTIN"><input value={p.gstin} onChange={e => set({ gstin: e.target.value.toUpperCase() })} /></Field>
           <Field label="Contact person"><input value={p.contactName} onChange={e => set({ contactName: e.target.value })} /></Field>
           <Field label="Contact number" hint="Shown to customers as the service partner’s number."><input value={p.phone} onChange={e => set({ phone: e.target.value })} /></Field>
-          <Field label="Use as"><select value={p.role} onChange={e => set({ role: e.target.value as Partner['role'] })}><option value="primary">Primary supplier</option><option value="backup">Backup source</option></select></Field>
+          {api.sample && <Field label="Use as"><select value={p.role} onChange={e => set({ role: e.target.value as Partner['role'] })}><option value="primary">Primary supplier</option><option value="backup">Backup source</option></select></Field>}
         </div>
       )}
       {step === 1 && (
@@ -158,18 +160,19 @@ function Onboard({ onClose }: { onClose: () => void }) {
           <div className="wide"><Note>Vehicle pickup is offered within {db.settings.pickup.radiusKm} km of this point. {nearest && `Nearest current partner: ${nearest.x.name}, ${nearest.km.toFixed(1)} km.`}</Note></div>
         </div>
       )}
-      {step === 2 && <div>{db.brands.map(b => <label key={b.id} className="check-row"><input type="checkbox" checked={p.brandIds.includes(b.id)} onChange={e => set({ brandIds: e.target.checked ? [...p.brandIds, b.id] : p.brandIds.filter(x => x !== b.id) })} />{b.name}<span className="muted small">{b.primaryPartnerId ? `Primary now: ${l.partners.get(b.primaryPartnerId)?.name}` : 'No primary partner'}</span></label>)}</div>}
+      {step === 2 && !api.sample && <Note>Brands are given to a partner after approval, on the Brand assignment tab. A partner who holds no brand is a backup source.</Note>}
+      {step === 2 && api.sample && <div>{db.brands.map(b => <label key={b.id} className="check-row"><input type="checkbox" checked={p.brandIds.includes(b.id)} onChange={e => set({ brandIds: e.target.checked ? [...p.brandIds, b.id] : p.brandIds.filter(x => x !== b.id) })} />{b.name}<span className="muted small">{b.primaryPartnerId ? `Primary now: ${l.partners.get(b.primaryPartnerId)?.name}` : 'No primary partner'}</span></label>)}</div>}
       {step === 3 && (
         <div className="form">
           <Field label="Commission agreed (%)"><input autoFocus type="number" min={0} value={p.commissionPct} onChange={e => set({ commissionPct: +e.target.value })} /></Field>
           <Field label="Settlement after (days)"><input type="number" min={0} value={p.settlementDays} onChange={e => set({ settlementDays: +e.target.value })} /></Field>
           <Field label="Must confirm within (minutes)"><input type="number" min={1} value={p.slaMinutes} onChange={e => set({ slaMinutes: +e.target.value })} /></Field>
           <Field label="Settlement account reference" hint="The provider’s linked-account id. Never a bank account number."><input value={p.accountRef} onChange={e => set({ accountRef: e.target.value })} /></Field>
-          <Field label="Warranty information" wide><textarea rows={3} value={p.warrantyNote} onChange={e => set({ warrantyNote: e.target.value })} /></Field>
+          {api.sample && <Field label="Warranty information" wide><textarea rows={3} value={p.warrantyNote} onChange={e => set({ warrantyNote: e.target.value })} /></Field>}
         </div>
       )}
       {step === 4 && <div>{KYC.map(([k, label, hint]) => <label key={k} className="check-row"><input type="checkbox" checked={p.kyc[k]} onChange={e => set({ kyc: { ...p.kyc, [k]: e.target.checked } })} /><span>{label}<span className="sub">{hint}</span></span></label>)}<p className="muted small" style={{ paddingTop: 8 }}>Unticked checks can be completed later. The partner stays inactive until all are done.</p></div>}
-      {step === 5 && <Facts items={[['Business', p.name], ['Contact', `${p.contactName}, ${p.phone}`], ['Address', p.address], ['Brands', p.brandIds.map(b => l.brands.get(b)?.name).join(', ')], ['Role', cap(p.role)], ['Commission', `${p.commissionPct}%`], ['Settlement', `${p.settlementDays} days`], ['Checks done', `${Object.values(p.kyc).filter(Boolean).length} of ${KYC.length}`], ['Customer sees', `Service partner · ${p.phone}`]]} />}
+      {step === 5 && <Facts items={[['Business', p.name], ['Contact', `${p.contactName}, ${p.phone}`], ['Address', p.address], ...(api.sample ? [['Brands', p.brandIds.map(b => l.brands.get(b)?.name).join(', ')], ['Role', cap(p.role)]] as [string, string][] : []), ['Commission', `${p.commissionPct}%`], ['Settlement', `${p.settlementDays} days`], ['Checks done', `${Object.values(p.kyc).filter(Boolean).length} of ${KYC.length}`], ['Customer sees', `Service partner · ${p.phone}`]]} />}
     </Modal>
   )
 }
@@ -191,7 +194,7 @@ export function PartnerDetail() {
       <PageHeader title={p.name} sub={<span className="row wrap"><PartnerBadge p={p} /><Badge>{cap(p.role)}</Badge><span>{p.contactName} · {p.address}</span></span>}
         actions={<>
           <a className="btn" href={`tel:${p.phone.replaceAll(' ', '')}`}><Phone size={15} />Call</a>
-          {approve && p.status === 'pending_review' && <><Button variant="danger" onClick={() => status('rejected', 'Reject')}>Reject</Button><Button variant="primary" disabled={missing > 0} title={missing ? `${missing} checks open` : ''} onClick={() => run(api.approvePartner(p.id), `${p.name} is active`)}>Approve partner</Button></>}
+          {approve && p.status === 'pending_review' && <>{api.sample && <Button variant="danger" onClick={() => status('rejected', 'Reject')}>Reject</Button>}<Button variant="primary" disabled={missing > 0} title={missing ? `${missing} checks open` : ''} onClick={() => run(api.approvePartner(p.id), `${p.name} is active`)}>Approve partner</Button></>}
           {approve && p.status === 'active' && <Button variant="danger" onClick={() => status('suspended', 'Suspend partner')}>Suspend partner</Button>}
           {approve && p.status === 'suspended' && <Button variant="primary" onClick={() => status('active', 'Reactivate')}>Reactivate</Button>}
         </>} />
@@ -200,16 +203,16 @@ export function PartnerDetail() {
         <Stat label="Listings" value={offers.length} hint={`${offers.filter(o => o.qty === 0).length} out of stock`} to={`/stock?partner=${p.id}`} />
         <Stat label="Orders" value={orders.length} hint={`${orders.filter(isOpen).length} open`} to={`/orders?partner=${p.id}`} />
         <Stat label="Payable, not yet paid" value={inr(owed)} />
-        <Stat label="Accepts orders" value={p.score.acceptance ? `${p.score.acceptance}%` : '—'} />
-        <Stat label="Confirms in" value={p.score.confirmMins ? `${p.score.confirmMins} min` : '—'} hint={`Limit ${p.slaMinutes} min`} />
-        <Stat label="On time / accurate stock" value={p.score.onTime ? `${p.score.onTime}% / ${p.score.stockAccuracy}%` : '—'} hint={p.score.onTime ? `${p.score.returnRate}% returns` : undefined} />
+        <Stat label="Accepts orders" value={score(p.score.acceptance, '%')} />
+        <Stat label="Confirms in" value={score(p.score.confirmMins, ' min')} hint={`Limit ${p.slaMinutes} min`} />
+        <Stat label="On time / accurate stock" value={p.score.onTime > 0 ? `${p.score.onTime}% / ${p.score.stockAccuracy}%` : '—'} hint={p.score.onTime > 0 ? `${p.score.returnRate}% returns` : undefined} />
       </div>
       <div className="two">
         <Card title="Verification">
           {KYC.map(([k, label, hint]) => <div key={k} className="check-row"><span className="grow">{label}<span className="sub">{hint}</span></span><Switch label={label} on={p.kyc[k]} disabled={!manage} onChange={v => run(api.setKyc(p.id, k, v), v ? `${label} verified` : `${label} marked open`)} /></div>)}
         </Card>
         <Card title="Terms and account" actions={approve && <Button size="sm" onClick={() => setTerms(true)}>Edit terms</Button>}>
-          <Facts items={[['Commission', `${p.commissionPct}%`], ['Settlement', `${p.settlementDays} days after order`], ['Confirm within', `${p.slaMinutes} min`], ['Account reference', p.accountRef || '—'], ['GSTIN', p.gstin || '—'], ['Brands', p.brandIds.map(b => l.brands.get(b)?.name).join(', ')], ['Warranty', p.warrantyNote || '—'], ['Joined', date(p.joinedAt)], ['Customers see', `Service partner · ${p.phone}`]]} />
+          <Facts items={[['Commission', api.sample ? `${p.commissionPct}%` : p.terms || '—'], ['Settlement', `${p.settlementDays} days after order`], ['Confirm within', `${p.slaMinutes} min`], ['Account reference', p.accountRef || '—'], ['GSTIN', p.gstin || '—'], ['Brands', p.brandIds.map(b => l.brands.get(b)?.name).join(', ') || '—'], ...(api.sample ? [['Warranty', p.warrantyNote || '—']] as [string, string][] : []), ['Joined', date(p.joinedAt)], ['Customers see', `Service partner · ${p.phone}`]]} />
         </Card>
       </div>
       {terms && <Terms p={p} onClose={() => setTerms(false)} />}
@@ -218,12 +221,14 @@ export function PartnerDetail() {
 }
 
 function Terms({ p, onClose }: { p: Partner; onClose: () => void }) {
-  const [v, setV] = useState({ commissionPct: p.commissionPct, settlementDays: p.settlementDays, slaMinutes: p.slaMinutes, phone: p.phone, accountRef: p.accountRef })
+  const [v, setV] = useState({ commissionPct: p.commissionPct, terms: p.terms ?? '', settlementDays: p.settlementDays, slaMinutes: p.slaMinutes, phone: p.phone, accountRef: p.accountRef })
   const [reason, setReason] = useState('')
   return (
     <Modal title="Edit terms" onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={reason.trim().length < 3} onClick={async () => (await run(api.updatePartner(p.id, v, reason), 'Terms saved')) && onClose()}>Save terms</Button></>}>
       <div className="form">
-        <Field label="Commission (%)"><input type="number" value={v.commissionPct} onChange={e => setV({ ...v, commissionPct: +e.target.value })} /></Field>
+        {api.sample
+          ? <Field label="Commission (%)"><input type="number" value={v.commissionPct} onChange={e => setV({ ...v, commissionPct: +e.target.value })} /></Field>
+          : <Field label="Commission terms" wide><input value={v.terms} onChange={e => setV({ ...v, terms: e.target.value })} placeholder="8% on tyres" /></Field>}
         <Field label="Settlement days"><input type="number" value={v.settlementDays} onChange={e => setV({ ...v, settlementDays: +e.target.value })} /></Field>
         <Field label="Confirm within (min)"><input type="number" value={v.slaMinutes} onChange={e => setV({ ...v, slaMinutes: +e.target.value })} /></Field>
         <Field label="Public contact number"><input value={v.phone} onChange={e => setV({ ...v, phone: e.target.value })} /></Field>

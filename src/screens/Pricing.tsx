@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { api, useMe } from '../data'
 import { can } from '../data/roles'
-import { R, resolvePrice } from '../data/rules'
+import { R, currentPrice, resolvePrice } from '../data/rules'
 import type { PriceRule } from '../data/types'
 import { date, dayInput, dayStart, inr } from '../lib/format'
 import { Badge, Button, Card, Empty, Field, Modal, Note, PageHeader, Stat, Tabs, ask, run } from '../ui/kit'
@@ -19,7 +19,7 @@ export default function Pricing() {
   const [tab, setTab] = useState<'prices' | 'rules' | 'approvals'>('prices')
   const [adding, setAdding] = useState(false), [calc, setCalc] = useState<string | null>(null)
   const publish = can(me.role, 'pricing.publish'), propose = can(me.role, 'pricing.propose')
-  const rows = useMemo(() => db.offers.map(o => { const p = l.products.get(o.productId)!; return { o, p, x: resolvePrice(p, o, db.rules, db.settings) } }), [db])
+  const rows = useMemo(() => db.offers.filter(o => l.products.has(o.productId)).map(o => { const p = l.products.get(o.productId)!; return { o, p, x: currentPrice(p, o, db.rules, db.settings) } }), [db])
   const pending = db.rules.filter(r => r.status === 'pending')
   const low = rows.filter(r => r.x.belowFloor).length
 
@@ -44,14 +44,14 @@ export default function Pricing() {
           <DataTable id="prices" rows={rows} rowKey={r => r.o.id} onRow={r => setCalc(r.o.id)} exportName="tyreit-prices"
             filters={[
               { key: 'brand', label: 'Brand', options: db.brands.map(b => [b.id, b.name]), get: r => r.p.brandId },
-              { key: 'flag', label: 'Flag', options: [['floor', 'Below floor'], ['mrp', 'At M.R.P.'], ['cap', 'Capped at M.R.P.'], ['override', 'Owner override']], get: r => [r.x.belowFloor ? 'floor' : '', r.x.atMrp ? 'mrp' : '', r.x.capped ? 'cap' : '', r.o.ownerForcesDiscount ? 'override' : ''] },
+              { key: 'flag', label: 'Flag', options: [['floor', 'Below floor'], ['mrp', 'At M.R.P.'], ['cap', 'Capped at M.R.P.'], ['override', 'Owner override']], get: r => [r.x.belowFloor ? 'floor' : '', r.x.atMrp ? 'mrp' : '', r.x.capped ? 'cap' : '', r.o.ownerForcesDiscount || r.o.override != null ? 'override' : ''] },
             ]}
-            bulk={propose ? (ids, clear) => (
+            bulk={(api.sample ? propose : publish) ? (ids, clear) => (
               <>
                 <Button size="sm" onClick={() => mrp(ids, { sellAtMrp: true }, 'Partner sells at M.R.P.', clear)}>Partner sells at M.R.P.</Button>
                 <Button size="sm" onClick={() => mrp(ids, { sellAtMrp: false }, 'Back to discounted price', clear)}>Back to discount</Button>
-                {publish && <Button size="sm" variant="primary" onClick={() => mrp(ids, { ownerForcesDiscount: true }, 'Force discounted price', clear)}>Owner: force discount</Button>}
-                {publish && <Button size="sm" onClick={() => mrp(ids, { ownerForcesDiscount: false }, 'Remove override', clear)}>Remove override</Button>}
+                {publish && api.sample && <Button size="sm" variant="primary" onClick={() => mrp(ids, { ownerForcesDiscount: true }, 'Force discounted price', clear)}>Owner: force discount</Button>}
+                {publish && api.sample && <Button size="sm" onClick={() => mrp(ids, { ownerForcesDiscount: false }, 'Remove override', clear)}>Remove override</Button>}
               </>
             ) : undefined}
             columns={[
@@ -67,7 +67,7 @@ export default function Pricing() {
       )}
       {tab === 'rules' && (
         <>
-          <Note>The most specific rule wins: product override, then brand price band, then brand default, then global default. Prices are rounded to end in {db.settings.pricing.rounding === 'x9' ? '9' : db.settings.pricing.rounding === 'x99' ? '99' : 'the exact amount'} and never pass M.R.P.</Note>
+          <Note>The most specific rule wins: product override, then brand price band, then brand default, then global default. Prices are rounded to end in {['x9', 'near9'].includes(db.settings.pricing.rounding) ? '9' : db.settings.pricing.rounding === 'x99' ? '99' : 'the exact amount'} and never pass M.R.P.</Note>
           <Card flush><div className="table-scroll"><table>
             <thead><tr><th>Level</th><th>Applies to</th><th className="num">Markup</th><th className="num hide-sm">Listings</th><th className="hide-sm">From</th><th /></tr></thead>
             <tbody>{db.rules.filter(r => r.status === 'active').sort((a, b) => RANK[a.scope] - RANK[b.scope]).map(r => (
@@ -79,7 +79,7 @@ export default function Pricing() {
         </>
       )}
       {tab === 'approvals' && (pending.length ? pending.map(r => <Approval key={r.id} r={r} />) : <Card><Empty title="Nothing waiting for approval" /></Card>)}
-      {adding && <NewRule onClose={() => setAdding(false)} onDone={() => { setAdding(false); setTab('approvals') }} />}
+      {adding && <NewRule onClose={() => setAdding(false)} onDone={direct => { setAdding(false); setTab(direct ? 'rules' : 'approvals') }} />}
       {calc && <Calc id={calc} onClose={() => setCalc(null)} />}
     </>
   )
@@ -91,7 +91,7 @@ function Preview({ rule }: { rule: PriceRule }) {
   const changes = useMemo(() => {
     const at = Math.max(Date.now(), rule.effectiveFrom)
     const next = [...db.rules.filter(r => r.id !== rule.id), { ...rule, status: 'active' as const, effectiveFrom: at }]
-    return db.offers.map(o => { const p = l.products.get(o.productId)!; return { o, p, was: resolvePrice(p, o, db.rules, db.settings, at), now: resolvePrice(p, o, next, db.settings, at) } }).filter(x => x.now.ruleId === rule.id)
+    return db.offers.filter(o => l.products.has(o.productId)).map(o => { const p = l.products.get(o.productId)!; return { o, p, was: resolvePrice(p, o, db.rules, db.settings, at), now: resolvePrice(p, o, next, db.settings, at) } }).filter(x => x.now.ruleId === rule.id)
   }, [db, rule])
   const moved = changes.filter(c => c.was.price !== c.now.price), low = changes.filter(c => c.now.belowFloor)
   return (
@@ -107,29 +107,32 @@ function Preview({ rule }: { rule: PriceRule }) {
 
 function Approval({ r }: { r: PriceRule }) {
   const l = useLookups(), me = useMe()!
-  const low = l.db.offers.some(o => { const x = resolvePrice(l.products.get(o.productId)!, o, l.db.rules.map(a => (a.id === r.id ? { ...a, status: 'active' as const } : a)), l.db.settings, Math.max(Date.now(), r.effectiveFrom)); return x.ruleId === r.id && x.belowFloor })
+  const low = l.db.offers.filter(o => l.products.has(o.productId)).some(o => { const x = resolvePrice(l.products.get(o.productId)!, o, l.db.rules.map(a => (a.id === r.id ? { ...a, status: 'active' as const } : a)), l.db.settings, Math.max(Date.now(), r.effectiveFrom)); return x.ruleId === r.id && x.belowFloor })
   const decide = async (approve: boolean, override = false) => {
     const why = await ask({ title: override ? 'Publish below the margin floor' : approve ? 'Publish this rule' : 'Reject this rule', confirm: approve ? 'Publish' : 'Reject', danger: !approve || override, reason: 'Reason' })
     if (why) run(api.decideRule(r.id, approve, why, override), approve ? 'Rule published' : 'Rule rejected')
   }
   return (
-    <Card title={`${LEVEL[r.scope]}: ${ruleTarget(r, l)} ${markup(r)}`} sub={`Proposed by ${r.createdBy} · starts ${date(r.effectiveFrom)}${r.note ? ` · ${r.note}` : ''}`}
-      actions={can(me.role, 'pricing.publish') ? <><Button variant="danger" onClick={() => decide(false)}>Reject</Button>{low ? <Button onClick={() => decide(true, true)}>Override floor and publish</Button> : <Button variant="primary" onClick={() => decide(true)}>Publish</Button>}</> : <Badge tone="warn">Waiting for the owner</Badge>}>
+    <Card title={`${LEVEL[r.scope]}: ${ruleTarget(r, l)} ${markup(r)}`} sub={`${r.createdBy ? `Proposed by ${r.createdBy} · s` : 'S'}tarts ${date(r.effectiveFrom)}${r.note ? ` · ${r.note}` : ''}`}
+      actions={can(me.role, 'pricing.publish') ? <><Button variant="danger" onClick={() => decide(false)}>Reject</Button>{low && api.sample ? <Button onClick={() => decide(true, true)}>Override floor and publish</Button> : <Button variant="primary" onClick={() => decide(true)}>Publish</Button>}</> : <Badge tone="warn">Waiting for the owner</Badge>}>
+      {low && !api.sample && <Note tone="warn">Some listings would fall below the margin floor. The server takes those off sale.</Note>}
       <Preview rule={r} />
     </Card>
   )
 }
 
-function NewRule({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const l = useLookups(), { db } = l
-  const [scope, setScope] = useState<PriceRule['scope']>('brand'), [brandId, setBrand] = useState(db.brands[0].id), [productId, setProduct] = useState(db.products[0].id)
+function NewRule({ onClose, onDone }: { onClose: () => void; onDone: (direct: boolean) => void }) {
+  const l = useLookups(), { db } = l, me = useMe()!
+  // The server publishes the owner's own rule at once; everyone else's waits for the owner.
+  const direct = !api.sample && me.role === 'owner'
+  const [scope, setScope] = useState<PriceRule['scope']>('brand'), [brandId, setBrand] = useState(db.brands[0]?.id ?? ''), [productId, setProduct] = useState(db.products[0]?.id ?? '')
   const [mode, setMode] = useState<'pct' | 'flat'>('pct'), [value, setValue] = useState('10'), [min, setMin] = useState('0'), [max, setMax] = useState('5000'), [from, setFrom] = useState(dayInput(Date.now())), [note, setNote] = useState('')
   const draft: PriceRule = {
     id: 'draft', scope, mode, value: mode === 'pct' ? +value : R(+value), effectiveFrom: from === dayInput(Date.now()) ? Date.now() : dayStart(from), status: 'pending', createdBy: '', note,
     brandId: scope === 'brand' || scope === 'band' ? brandId : undefined, productId: scope === 'sku' ? productId : undefined, min: scope === 'band' ? R(+min) : undefined, max: scope === 'band' ? R(+max) : undefined,
   }
   return (
-    <Modal title="New markup rule" wide onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={!value} onClick={async () => { const { id: _i, status: _s, createdBy: _c, ...rule } = draft; if (await run(api.proposeRule(rule), 'Sent for approval')) onDone() }}>Send for approval</Button></>}>
+    <Modal title="New markup rule" wide onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={!value} onClick={async () => { const { id: _i, status: _s, createdBy: _c, ...rule } = draft; if (await run(api.proposeRule(rule), direct ? 'Rule published' : 'Sent for approval')) onDone(direct) }}>{direct ? 'Publish now' : 'Send for approval'}</Button></>}>
       <div className="form">
         <Field label="Level"><select value={scope} onChange={e => setScope(e.target.value as PriceRule['scope'])}>{Object.entries(LEVEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
         {(scope === 'brand' || scope === 'band') && <Field label="Brand"><select value={brandId} onChange={e => setBrand(e.target.value)}>{db.brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>}
@@ -146,7 +149,7 @@ function NewRule({ onClose, onDone }: { onClose: () => void; onDone: () => void 
 }
 
 function Calc({ id, onClose }: { id: string; onClose: () => void }) {
-  const l = useLookups(), o = l.offers.get(id)!, p = l.products.get(o.productId)!, x = resolvePrice(p, o, l.db.rules, l.db.settings)
+  const l = useLookups(), o = l.offers.get(id)!, p = l.products.get(o.productId)!, x = currentPrice(p, o, l.db.rules, l.db.settings)
   return (
     <Modal title="How this price was reached" onClose={onClose}>
       <p><strong>{productName(p, l)}</strong><span className="sub">{p.sku} · {l.partners.get(o.partnerId)?.name}</span></p>

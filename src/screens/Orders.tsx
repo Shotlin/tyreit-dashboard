@@ -30,7 +30,7 @@ export default function Orders() {
             { key: 'partner', label: 'Partner', options: db.partners.map(p => [p.id, p.name]), get: o => o.subOrders.map(s => s.partnerId) },
             { key: 'brand', label: 'Brand', options: db.brands.map(b => [b.id, b.name]), get: o => o.lines.map(x => l.products.get(x.productId)?.brandId ?? '') },
             { key: 'day', label: 'Delivery day', options: [['same', 'Same day'], ['later', 'Later']], get: o => (o.sameDay ? 'same' : 'later') },
-            { key: 'source', label: 'Source', options: [['app', 'App'], ['web', 'Website'], ['walk-in', 'Walk-in']], get: o => o.source },
+            ...(api.sample ? [{ key: 'source', label: 'Source', options: [['app', 'App'], ['web', 'Website'], ['walk-in', 'Walk-in']] as [string, string][], get: (o: (typeof rows)[number]) => o.source }] : []),
           ]}
           bulk={can(me.role, 'orders.act') ? (ids, clear) => <Button size="sm" variant="primary" onClick={() => confirmAll(ids, clear)}>Confirm stock</Button> : undefined}
           columns={[

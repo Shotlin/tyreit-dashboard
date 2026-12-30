@@ -6,6 +6,7 @@ export const R = (rupees: number) => Math.round(rupees * 100)
 export function round(paise: number, mode: Settings['pricing']['rounding']) {
   if (mode === 'none') return paise
   const rupees = paise / 100
+  if (mode === 'near9') return R(Math.max(1, Math.round((rupees + 1) / 10)) * 10 - 1)
   if (mode === 'x9') return R(Math.ceil((rupees + 1) / 10) * 10 - 1)
   return R(Math.ceil((rupees + 1) / 100) * 100 - 1)
 }
@@ -32,7 +33,7 @@ export type Price = {
 
 const money = (n: number) => '₹' + (n / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })
 
-export function resolvePrice(p: Product, o: Pick<Offer, 'net' | 'sellAtMrp' | 'ownerForcesDiscount'>, rules: PriceRule[], s: Settings, now = Date.now()): Price {
+export function resolvePrice(p: Product, o: Pick<Offer, 'net' | 'sellAtMrp' | 'ownerForcesDiscount' | 'override'>, rules: PriceRule[], s: Settings, now = Date.now()): Price {
   const rule = pickRule(p, o.net, rules, now)
   const steps = [`Partner net ${money(o.net)}`]
   let price = o.net
@@ -46,8 +47,10 @@ export function resolvePrice(p: Product, o: Pick<Offer, 'net' | 'sellAtMrp' | 'o
   price = rounded
   let capped = false
   if (price > p.mrp) { price = p.mrp; capped = true; steps.push(`Capped at M.R.P. ${money(p.mrp)}`) }
-  const atMrp = o.sellAtMrp && !o.ownerForcesDiscount
-  if (atMrp) { price = p.mrp; steps.push(`Partner sells this at M.R.P. ${money(p.mrp)}`) }
+  const fixed = o.override != null
+  const atMrp = !fixed && o.sellAtMrp && !o.ownerForcesDiscount
+  if (fixed) { price = o.override!; steps.push(`Owner's fixed price ${money(price)}`) }
+  else if (atMrp) { price = p.mrp; steps.push(`Partner sells this at M.R.P. ${money(p.mrp)}`) }
   else if (o.sellAtMrp) steps.push('Partner asked for M.R.P.; owner override keeps the discount')
   const spread = price - o.net
   const contribution = spread - Math.round((price * s.pricing.gatewayPct) / 100)
@@ -55,6 +58,15 @@ export function resolvePrice(p: Product, o: Pick<Offer, 'net' | 'sellAtMrp' | 'o
     price, net: o.net, mrp: p.mrp, ruleId: rule?.id, discountPct: p.mrp ? Math.max(0, Math.round(((p.mrp - price) / p.mrp) * 100)) : 0,
     spread, contribution, belowFloor: contribution < s.pricing.marginFloor, capped, atMrp, steps,
   }
+}
+
+/** The price on sale now: the server's published figure when there is one, otherwise the rules worked out here. */
+export function currentPrice(p: Product, o: Offer, rules: PriceRule[], s: Settings): Price {
+  const x = resolvePrice(p, o, rules, s)
+  if (o.price === undefined) return x
+  if (o.price === null) return { ...x, price: 0, spread: 0, contribution: 0, discountPct: 0, belowFloor: true, atMrp: false, capped: false, steps: [...x.steps, 'Not on sale: no rule covers it or the margin is below the minimum'] }
+  const spread = o.price - o.net, contribution = spread - Math.round((o.price * s.pricing.gatewayPct) / 100)
+  return { ...x, price: o.price, spread, contribution, discountPct: p.mrp ? Math.max(0, Math.round(((p.mrp - o.price) / p.mrp) * 100)) : 0, belowFloor: contribution < s.pricing.marginFloor, atMrp: o.price >= p.mrp && o.sellAtMrp, steps: o.price === x.price ? x.steps : [...x.steps, `Published price ${money(o.price)}`] }
 }
 
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
@@ -113,7 +125,7 @@ export const NEXT: Record<OrderStatus, OrderStatus[]> = {
 }
 export const canMove = (from: OrderStatus, to: OrderStatus) => NEXT[from].includes(to)
 export const isOpen = (o: Order) => !['fulfilled', 'completed', 'cancelled', 'expired'].includes(o.status)
-export const isPaid = (o: Order) => ['paid', 'part_refunded'].includes(o.payment.status)
+export const isPaid = (o: Order) => ['paid', 'part_refunded', 'refund_pending'].includes(o.payment.status)
 
 /** Client change 13: no fee to change or replace; only a size change moves money. */
 export function changeDifference(oldUnit: number, newUnit: number, qty: number, sizeChanged: boolean) {

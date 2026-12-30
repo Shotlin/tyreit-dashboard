@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, MapPin, MessageCircle, Pencil, Phone, Shuffle, Undo2, XCircle } from 'lucide-react'
 import { api, useMe } from '../data'
 import { can } from '../data/roles'
-import { NEXT, changeDifference, orderTotal, resolvePrice } from '../data/rules'
+import { NEXT, isPaid, orderTotal, resolvePrice } from '../data/rules'
 import type { Order, OrderStatus, SubOrder } from '../data/types'
 import { cap, dateTime, inr, when } from '../lib/format'
 import { Badge, Button, Card, Countdown, Empty, Facts, Field, FULFIL, Modal, Note, ORDER_STATUS, PageHeader, StatusBadge, ask, run } from '../ui/kit'
@@ -20,13 +20,13 @@ export default function OrderDetail() {
   const act = can(me.role, 'orders.act'), c = l.customers.get(o.customerId)!
   const money = db.ledger.filter(e => e.orderId === o.id), refunds = db.refunds.filter(r => r.orderId === o.id)
   const tasks = db.tasks.filter(t => t.orderId === o.id), job = db.jobs.find(j => j.orderId === o.id), tickets = db.tickets.filter(t => t.orderId === o.id)
-  const steps = NEXT[o.status].filter(s => STEP[s])
+  const steps = api.steps(o).filter(s => STEP[s])
   const changeable = ['awaiting_confirmation', 'awaiting_payment', 'confirmed', 'in_progress'].includes(o.status)
   const maps = o.location ? `https://www.google.com/maps?q=${o.location.lat},${o.location.lng}` : null
 
   const reason = async (title: string, confirm: string, danger = false) => ask({ title, confirm, danger, reason: 'Reason' })
   const cancel = async () => {
-    const paid = money.some(e => e.type === 'charge')
+    const paid = isPaid(o)
     const r = await ask({ title: `Cancel ${o.no}`, confirm: 'Cancel order', danger: true, reason: 'Reason', body: <p>{paid ? 'The customer has paid. A refund request is created for approval.' : 'No money has been taken.'} Reserved stock is released.</p> })
     if (r) run(api.cancelOrder(o.id, r), `${o.no} cancelled`)
   }
@@ -38,7 +38,7 @@ export default function OrderDetail() {
   return (
     <>
       <Link className="row muted" to="/orders"><ArrowLeft size={15} />Orders</Link>
-      <PageHeader title={o.no} sub={<span className="row wrap"><StatusBadge s={o.status} />{o.sameDay && <Badge tone="brand">Same day</Badge>}<Badge>{FULFIL[o.fulfilment]}</Badge><span>Placed {when(o.createdAt)} by {o.source === 'app' ? 'app' : o.source === 'web' ? 'website' : 'walk-in'}</span>{o.deadlineAt && <Countdown due={o.deadlineAt} />}</span>}
+      <PageHeader title={o.no} sub={<span className="row wrap"><StatusBadge s={o.status} />{o.sameDay && <Badge tone="brand">Same day</Badge>}<Badge>{FULFIL[o.fulfilment]}</Badge><span>Placed {when(o.createdAt)}{api.sample && ` by ${o.source === 'app' ? 'app' : o.source === 'web' ? 'website' : 'walk-in'}`}</span>{o.deadlineAt && <Countdown due={o.deadlineAt} />}</span>}
         actions={act && (
           <>
             {changeable && <Button icon={<Pencil size={15} />} onClick={() => setDialog('modify')}>Modify order</Button>}
@@ -54,7 +54,8 @@ export default function OrderDetail() {
           {act && <div className="row" style={{ marginTop: 8 }}><Button size="sm" variant="primary" onClick={() => decide(true)}>Approve</Button><Button size="sm" onClick={() => decide(false)}>Decline</Button></div>}
         </Note>
       )}
-      {o.status === 'awaiting_payment' && <Note>Waiting for the customer to pay. Only the payment provider can mark an order paid. {act && <button type="button" className="link" onClick={() => run(api.simulatePayment(o.id), 'Provider confirmation received (sample)')}>Sample data only: simulate the provider’s confirmation</button>}</Note>}
+      {o.request?.status === 'approved' && act && <Note>The request to {o.request.kind} is approved. <button type="button" className="link" onClick={async () => { const r = await reason('Close the approved request', 'Mark completed'); if (r) run(api.completeRequest(o.id, r), 'Request completed') }}>Mark it completed</button> once the exchange or return is done.</Note>}
+      {o.status === 'awaiting_payment' && <Note>Waiting for the customer to pay. Only the payment provider can mark an order paid. {act && api.sample && <button type="button" className="link" onClick={() => run(api.simulatePayment(o.id), 'Provider confirmation received (sample)')}>Sample data only: simulate the provider’s confirmation</button>}</Note>}
 
       <div className="split">
         <div className="stack">
@@ -74,20 +75,24 @@ export default function OrderDetail() {
           </Card>
 
           <Card title="Service partner">
-            {o.subOrders.map(s => {
-              const p = l.partners.get(s.partnerId)!
+            {o.subOrders.map((s, i) => {
+              const p = l.partners.get(s.partnerId)
+              const canRefuse = api.sample ? ['awaiting_confirmation', 'awaiting_payment'].includes(o.status) : s.status === 'awaiting_confirmation'
+              const canMove = api.sample ? changeable : ['awaiting_confirmation', 'reserved', 'placed', 'accepted', 'rejected'].includes(s.status ?? '')
               return (
                 <div key={s.id} className="stack">
                   <Facts items={[
-                    ['Sub-order', s.id], ['Business (staff only)', <Link className="link" to={`/partners/${p.id}`}>{p.name}</Link>], ['Contact', <a href={`tel:${p.phone.replaceAll(' ', '')}`} className="link">{p.phone}</a>],
-                    ['Answer', s.accepted === null ? <Badge tone="warn">Not yet</Badge> : s.accepted ? <Badge tone="good">Accepted</Badge> : <Badge tone="bad">Rejected</Badge>],
-                    ['Tyre invoice', s.invoiceNo ? `${s.invoiceNo} (from partner)` : 'Not uploaded yet'],
-                    ['Customer sees', `Service partner · ${p.phone}`],
+                    ['Part', api.sample ? s.id : `${i + 1} of ${o.subOrders.length}`], ['Business (staff only)', p ? <Link className="link" to={`/partners/${p.id}`}>{p.name}</Link> : 'Not available'],
+                    ['Contact', p && <a href={`tel:${p.phone.replaceAll(' ', '')}`} className="link">{p.phone}</a>],
+                    ['Answer', s.accepted === null ? <Badge tone="warn">{s.status ? cap(s.status) : 'Not yet'}</Badge> : s.accepted ? <Badge tone="good">{s.status && s.status !== 'accepted' ? cap(s.status) : 'Accepted'}</Badge> : <><Badge tone="bad">Rejected</Badge><span className="sub">{s.rejectReason}</span></>],
+                    ...(api.sample ? [['Tyre invoice', s.invoiceNo ? `${s.invoiceNo} (from partner)` : 'Not uploaded yet'] as [string, string]] : []),
+                    ['Customer sees', p ? `Service partner · ${p.phone}` : 'Service partner'],
                   ]} />
-                  {act && changeable && (
+                  {act && (canRefuse || canMove || s.held) && (
                     <div className="row wrap">
-                      {['awaiting_confirmation', 'awaiting_payment'].includes(o.status) && <Button size="sm" variant="danger" onClick={async () => { const r = await reason('Partner cannot supply this order', 'Record rejection', true); if (r) run(api.rejectSubOrder(o.id, s.id, r), 'Rejection recorded') }}>Partner cannot supply</Button>}
-                      <Button size="sm" icon={<Shuffle size={14} />} onClick={() => setMove(s)}>Move to another partner</Button>
+                      {s.held && <Button size="sm" variant="primary" onClick={() => run(api.releasePart(o.id, s.id), 'Sent to the service partner')}>Release to partner</Button>}
+                      {canRefuse && <Button size="sm" variant="danger" onClick={async () => { const r = await reason('Partner cannot supply this order', 'Record rejection', true); if (r) run(api.rejectSubOrder(o.id, s.id, r), 'Rejection recorded') }}>Partner cannot supply</Button>}
+                      {canMove && <Button size="sm" icon={<Shuffle size={14} />} onClick={() => setMove(s)}>Move to another partner</Button>}
                     </div>
                   )}
                 </div>
@@ -95,19 +100,19 @@ export default function OrderDetail() {
             })}
           </Card>
 
-          <Card title="Money" sub="Ledger entries for this order" actions={can(me.role, 'refund.request') && money.some(e => e.type === 'charge') && <Button size="sm" icon={<Undo2 size={14} />} onClick={() => setDialog('refund')}>Request refund</Button>} flush>
+          <Card title="Money" sub={`Payment: ${o.payment.status === 'none' ? 'not paid' : cap(o.payment.status).toLowerCase()}`} actions={can(me.role, 'refund.request') && isPaid(o) && <Button size="sm" icon={<Undo2 size={14} />} onClick={() => setDialog('refund')}>Request refund</Button>} flush>
             <div className="table-scroll"><table><tbody>
               {money.map(e => <tr key={e.id}><td>{cap(e.type)}<span className="sub">{e.note}</span></td><td className="muted hide-sm">{dateTime(e.at)}</td><td className="num">{inr(e.amount)}</td></tr>)}
-              {refunds.map(r => <tr key={r.id}><td><Badge tone={r.status === 'processed' ? 'good' : r.status === 'rejected' ? 'neutral' : 'warn'}>Refund {r.status.replace('_', ' ')}</Badge><span className="sub">{r.reason} · asked by {r.requestedBy}</span></td><td className="muted hide-sm">{dateTime(r.at)}</td><td className="num">{inr(r.amount)}</td></tr>)}
+              {refunds.map(r => <tr key={r.id}><td><Badge tone={r.status === 'processed' ? 'good' : r.status === 'rejected' ? 'neutral' : 'warn'}>Refund {r.status.replace('_', ' ')}</Badge><span className="sub">{r.reason}{r.requestedBy && ` · asked by ${r.requestedBy}`}</span></td><td className="muted hide-sm">{dateTime(r.at)}</td><td className="num">{inr(r.amount)}</td></tr>)}
             </tbody></table></div>
-            {!money.length && <Empty title="No money taken yet" />}
+            {!money.length && !refunds.length && <Empty title={isPaid(o) ? 'Paid. Ledger entries are shown to owner and accounts.' : 'No money taken yet'} />}
           </Card>
         </div>
 
         <div className="stack">
           <Card title="Customer">
             <div className="stack">
-              <Facts items={[['Name', can(me.role, 'customers.view') ? <Link className="link" to={`/customers?customer=${c.id}`}>{c.name}</Link> : c.name], ['Phone', c.phone], ['Address', o.address], ['Promised by', when(o.promisedAt)], ['Vehicle', c.vehicles.map(v => `${v.model} ${v.year} · ${v.reg}`).join(', ')]]} />
+              <Facts items={[['Name', can(me.role, 'customers.view') ? <Link className="link" to={`/customers?customer=${c.id}`}>{c.name}</Link> : c.name], ['Phone', c.phone], ['Address', o.address || 'Not sent to the dashboard'], ['Promised by', when(o.promisedAt)], ['Vehicle', c.vehicles.map(v => `${v.model} ${v.year} · ${v.reg}`).join(', ') || '—']]} />
               <div className="row wrap">
                 <a className="btn sm" href={`tel:${c.phone.replaceAll(' ', '')}`}><Phone size={14} />Call</a>
                 {c.consent.whatsapp && <a className="btn sm" target="_blank" rel="noreferrer" href={`https://wa.me/${c.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Tyre It: about your order ${o.no}`)}`}><MessageCircle size={14} />WhatsApp</a>}
@@ -118,8 +123,8 @@ export default function OrderDetail() {
             </div>
           </Card>
           <Card title="Delivery and workshop">
-            {tasks.map(t => <div key={t.id} className="check-row"><span className="grow">{cap(t.type)}<span className="sub">{l.drivers.get(t.driverId ?? '')?.name ?? 'No driver'} · {t.km} km</span></span><Link className="link small" to={`/logistics?q=${o.no}`}>{cap(t.status)}</Link></div>)}
-            {job && <div className="check-row"><span className="grow">Bay {job.bay}, {when(job.start)}<span className="sub">{l.staff.get(job.techId)?.name}</span></span><Badge>{cap(job.status)}</Badge></div>}
+            {tasks.map(t => <div key={t.id} className="check-row"><span className="grow">{cap(t.type)}<span className="sub">{l.drivers.get(t.driverId ?? '')?.name ?? 'No driver'}{t.km >= 0 && ` · ${t.km} km`}</span></span><Link className="link small" to={`/logistics?q=${o.no}`}>{cap(t.status)}</Link></div>)}
+            {job && <div className="check-row"><span className="grow">{job.bay ? `Bay ${job.bay}` : 'Workshop'}, {when(job.start)}<span className="sub">{job.technicianName ?? l.staff.get(job.techId)?.name}</span></span><Badge>{cap(job.status)}</Badge></div>}
             {tickets.map(t => <div key={t.id} className="check-row"><span className="grow">{t.no}: {t.subject}</span><Link className="link small" to={`/customers?ticket=${t.id}`}>{cap(t.status)}</Link></div>)}
             {!tasks.length && !job && !tickets.length && <Empty title="Nothing scheduled" />}
           </Card>
@@ -138,24 +143,30 @@ export default function OrderDetail() {
 }
 
 function ModifyDialog({ o, l, onClose }: { o: Order; l: Lookups; onClose: () => void }) {
-  const line = o.lines[0], current = l.products.get(line.productId)!, partnerId = l.offers.get(line.offerId)!.partnerId
+  const line = o.lines[0], current = l.products.get(line.productId)!, partnerId = o.subOrders.find(s => s.lines.includes(0))?.partnerId
   const [pid, setPid] = useState(line.productId), [qty, setQty] = useState(line.qty), [reason, setReason] = useState('')
-  const choices = l.db.offers.filter(f => f.partnerId === partnerId).map(f => l.products.get(f.productId)!).filter(p => p.active && p.brandId === current.brandId && p.kind === current.kind && p.segment === current.segment)
-  const next = l.products.get(pid)!, offer = l.db.offers.find(f => f.productId === pid && f.partnerId === partnerId)!
-  const sizeChanged = next.size !== current.size
-  const unit = sizeChanged ? resolvePrice(next, offer, l.db.rules, l.db.settings).price : line.unit
-  const d = changeDifference(line.unit, unit, Math.min(qty, line.qty), sizeChanged)
-  const delta = d.toPay - d.toRefund + (qty - line.qty) * unit
+  const choices = l.db.offers.filter(f => f.partnerId === partnerId).map(f => l.products.get(f.productId)!).filter(p => p && p.active && p.brandId === current.brandId && p.kind === current.kind && p.segment === current.segment)
+  const changed = pid !== line.productId || qty !== line.qty
+  // The new total comes from whoever owns the prices: the server, or the sample rules.
+  const [quote, setQuote] = useState<{ delta: number; message: string } | { problem: string } | null>(null)
+  useEffect(() => {
+    setQuote(null)
+    if (!changed || !(qty >= 1)) return
+    let live = true
+    const wait = setTimeout(() => api.previewModify(o.id, { productId: pid, qty }).then(q => live && setQuote(q), e => live && setQuote({ problem: e.message })), 400)
+    return () => { live = false; clearTimeout(wait) }
+  }, [pid, qty])
+  const delta = quote && 'delta' in quote ? quote.delta : null
   return (
-    <Modal title={`Modify ${o.no}`} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={reason.trim().length < 3 || (pid === line.productId && qty === line.qty)} onClick={async () => (await run(api.modifyOrder(o.id, { productId: pid, qty, reason }), 'Order changed')) && onClose()}>Save change</Button></>}>
+    <Modal title={`Modify ${o.no}`} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={reason.trim().length < 3 || delta === null} onClick={async () => (await run(api.modifyOrder(o.id, { productId: pid, qty, reason }), 'Order changed')) && onClose()}>Save change</Button></>}>
       <div className="form">
         <Field label="Product" wide><select value={pid} onChange={e => setPid(e.target.value)}>{choices.map(p => <option key={p.id} value={p.id}>{productName(p, l)}</option>)}</select></Field>
         <Field label="Quantity"><input type="number" min={1} max={12} value={qty} onChange={e => setQty(+e.target.value)} /></Field>
         <Field label="Reason" wide><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Customer asked on the phone" /></Field>
       </div>
-      <Note tone={delta > 0 ? 'warn' : 'info'}>
-        <strong>{delta > 0 ? `Customer pays ${inr(delta)} more.` : delta < 0 ? `${inr(-delta)} goes back to the customer.` : 'No price change.'}</strong>
-        <div>No fee for changing. A different size is charged or refunded only for the price difference.</div>
+      <Note tone={quote && 'problem' in quote ? 'bad' : delta && delta > 0 ? 'warn' : 'info'}>
+        <strong>{!changed ? 'Choose a different tyre or quantity.' : !quote ? 'Working out the new total…' : 'problem' in quote ? quote.problem : delta! > 0 ? `Customer pays ${inr(delta!)} more.` : delta! < 0 ? `${inr(-delta!)} goes back to the customer.` : 'No price change.'}</strong>
+        <div>{quote && 'message' in quote ? quote.message : 'No fee for changing. A different size is charged or refunded only for the price difference.'}</div>
       </Note>
     </Modal>
   )
@@ -181,11 +192,12 @@ function LocationDialog({ o, onClose }: { o: Order; onClose: () => void }) {
 }
 
 function MoveDialog({ o, l, sub, onClose }: { o: Order; l: Lookups; sub: SubOrder; onClose: () => void }) {
-  const line = o.lines[0], p = l.products.get(line.productId)!, brand = l.brands.get(p.brandId)!
+  const line = o.lines[sub.lines[0] ?? 0], p = l.products.get(line.productId)!, brand = l.brands.get(p.brandId)!
   const options = l.db.partners.filter(x => x.id !== sub.partnerId && x.status === 'active' && x.brandIds.includes(p.brandId))
   const [to, setTo] = useState(options[0]?.id ?? ''), [quote, setQuote] = useState(''), [reason, setReason] = useState(''), [ok, setOk] = useState(false)
   const f = l.db.offers.find(x => x.productId === p.id && x.partnerId === to)
   const net = quote ? Math.round(+quote * 100) : f?.net
+  const paid = isPaid(o)
   return (
     <Modal title={`Move ${o.no} to another partner`} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" disabled={!to || !ok || reason.trim().length < 3 || !net} onClick={async () => (await run(api.rerouteSubOrder(o.id, sub.id, to, { reason, customerApproved: ok, quotedNet: quote ? net : undefined }), 'Order moved')) && onClose()}>Move order</Button></>}>
       {brand.locked && <Note tone="warn">{brand.name} orders are locked to their partner. Only the owner can move one.</Note>}
@@ -196,7 +208,7 @@ function MoveDialog({ o, l, sub, onClose }: { o: Order; l: Lookups; sub: SubOrde
             <Field label="Quoted net per tyre (₹)" hint={f ? `Listed ${inr(f.net)}. Leave empty to use it.` : 'Needed: no listing yet.'}><input inputMode="decimal" value={quote} onChange={e => setQuote(e.target.value.replace(/[^\d.]/g, ''))} /></Field>
             <Field label="Reason" wide><input value={reason} onChange={e => setReason(e.target.value)} /></Field>
           </div>
-          {net && <Note tone={line.unit - net < 0 ? 'bad' : 'info'}>Commission per tyre changes from {inr(line.unit - line.net)} to <strong>{inr((l.db.ledger.some(e => e.orderId === o.id && e.type === 'charge') || !f ? line.unit : resolvePrice(p, { ...f, net }, l.db.rules, l.db.settings).price) - net)}</strong>.</Note>}
+          {net && <Note tone={line.unit - net < 0 ? 'bad' : 'info'}>Commission per tyre changes from {inr(line.unit - line.net)} to <strong>{inr((!api.sample || paid || !f ? line.unit : resolvePrice(p, { ...f, net }, l.db.rules, l.db.settings).price) - net)}</strong>.</Note>}
           <label className="row"><input type="checkbox" checked={ok} onChange={e => setOk(e.target.checked)} />The customer has approved the change of seller and any new price.</label>
         </>
       )}

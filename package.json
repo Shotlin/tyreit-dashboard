@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5200 --strictPort",
+    "dev:live": "vite --mode live --port 5200 --strictPort",
     "build": "tsc --noEmit && vite build",
+    "build:live": "tsc --noEmit && vite build --mode live",
     "preview": "vite preview --port 5200 --strictPort",
     "test": "vitest run"
   },

@@ -2,8 +2,19 @@
 import { R, deliveryFee, distanceKm, orderCommission, orderTotal, resolvePrice, sameDayPromise } from './rules'
 import type * as T from './types'
 
-export const DB_VERSION = 7
+export const DB_VERSION = 8
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR
+
+/** What a driver sees on a task, without having to read the order. */
+export function taskFacts(type: T.TaskType, o: T.Order, c: T.Customer, at: { lat: number; lng: number }, p: T.Partner, items: string) {
+  const fromCustomer = type === 'vehicle_pickup'
+  const toCustomer = type === 'tyre_delivery' || type === 'vehicle_return'
+  return {
+    orderNo: o.no, contact: { name: c.name, phone: c.phone }, items,
+    from: fromCustomer ? o.address : p.name, to: toCustomer ? o.address : p.name,
+    point: o.location ? { lat: o.location.lat, lng: o.location.lng } : { lat: at.lat, lng: at.lng },
+  }
+}
 
 export function seed(now = Date.now()): T.Db {
   let s = 20261230
@@ -231,13 +242,14 @@ export function seed(now = Date.now()): T.Db {
     if (recent && rank >= 3 && rank < 8) {
       const type: T.TaskType = fulfilment === 'delivery' ? 'tyre_delivery' : fulfilment === 'pickup' ? 'vehicle_pickup' : 'tyre_transfer'
       const st: T.TaskStatus = rank === 3 ? 'open' : rank === 4 ? 'assigned' : rank === 5 ? 'in_transit' : rank === 6 ? 'received' : 'completed'
-      tasks.push({ id: 't-' + i, type, orderId: o.id, driverId: st === 'open' ? undefined : i % 2 ? 'd-1' : 'd-2', status: st, scheduledAt: now + int(-2, 6) * HOUR, localityId: locality.id, km: Math.round(km * 10) / 10, otp: String(int(1000, 9999)) })
+      const facts = taskFacts(type, o, customer, locality, partners.find(p => p.id === offer.partnerId)!, `${qty} × ${product.name} ${product.size}`)
+      tasks.push({ ...facts, id: 't-' + i, type, orderId: o.id, driverId: st === 'open' ? undefined : i % 2 ? 'd-1' : 'd-2', status: st, scheduledAt: now + int(-2, 6) * HOUR, localityId: locality.id, km: Math.round(km * 10) / 10, otp: String(int(1000, 9999)) })
     }
     if (fulfilment !== 'delivery' && ((recent && rank >= 3) || (i > 190 && status === 'completed' && rnd() < 0.3))) {
       const done = status === 'completed' || status === 'fulfilled'
       const wanted = done ? new Date(createdAt + 3 * HOUR).setMinutes(0, 0, 0) : new Date(now).setMinutes(0, 0, 0) + int(-2, 5) * HOUR
       jobs.push({
-        id: 'j-' + i, orderId: o.id, customerId: customer.id, ...slot(wanted), techId: pick(['u-tech', 'u-tech2']), minutes: 45,
+        id: 'j-' + i, orderId: o.id, customerId: customer.id, customer: { name: customer.name, phone: customer.phone }, ...slot(wanted), techId: pick(['u-tech', 'u-tech2']), minutes: 45,
         status: done ? 'completed' : status === 'ready' ? pick<T.JobStatus>(['checked_in', 'in_progress', 'awaiting_approval']) : 'scheduled',
         vehicle: { ...customer.vehicles[0], odometer: int(8, 90) * 1000 }, preCheck: '', fitmentChecked: done, signedOff: done,
         services: [{ serviceId: 'fitting', qty, price: R(75), free: !customer.firstOfferUsed || rnd() < 0.3, approved: true }, ...(o.fees.services ? [{ serviceId: 'alignment', qty: 1, price: R(349), free: false, approved: done ? true : null }] : [])],

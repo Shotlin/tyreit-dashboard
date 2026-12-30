@@ -127,5 +127,5 @@ Written 2026-12-30 from the requirements spec (v1.0, 18 Dec 2026) and the client
 
 - Customer app, dealer app, backend: separate folders.
 - Alignment history and reminders (Spec §16): later phase, deliberately not shown.
-- Real payments, OTP, SMS, maps and file storage: the backend connects these. Until then the dashboard uses sample data.
+- Real payments, OTP, SMS, maps and file storage: the backend connects these. The dashboard runs on sample data, or on the backend with `npm run dev:live`.
 - Permissions are only *mirrored* here. The backend must enforce them (Spec §17).

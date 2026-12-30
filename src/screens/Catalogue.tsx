@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Download, ImageOff, Plus, Upload } from 'lucide-react'
-import { api, useDb } from '../data'
+import { api, useDb, useMe } from '../data'
 import { CSV_COLUMNS, SEGMENT_NAME, SEGMENTS, validateImport, type ImportRow } from '../data/rules'
 import type { Product } from '../data/types'
 import { cap, dateTime, exportCsv, inr } from '../lib/format'
@@ -34,7 +34,7 @@ export default function Catalogue() {
               { key: 'segment', label: 'Segment', options: SEGMENTS.map(s => [s, SEGMENT_NAME[s]]), get: p => p.segment },
               { key: 'kind', label: 'Kind', options: [['tyre', 'Tyre'], ['tube', 'Tube']], get: p => p.kind },
               { key: 'state', label: 'State', options: [['on', 'Live'], ['off', 'Off']], get: p => (p.active ? 'on' : 'off') },
-              { key: 'gap', label: 'Missing', options: [['images', 'Photos'], ['compliance', 'Compliance']], get: p => [...(p.hasImages ? [] : ['images']), ...(p.compliance ? [] : ['compliance'])] },
+              { key: 'gap', label: 'Missing', options: api.sample ? [['images', 'Photos'], ['compliance', 'Compliance']] : [['images', 'Photos']], get: p => [...(p.hasImages ? [] : ['images']), ...(p.compliance ? [] : ['compliance'])] },
             ]}
             bulk={(ids, clear) => <><Button size="sm" onClick={() => toggle(ids, true, clear)}>Activate</Button><Button size="sm" variant="danger" onClick={() => toggle(ids, false, clear)}>Deactivate</Button></>}
             columns={[
@@ -63,7 +63,7 @@ function Editor({ p, onClose }: { p: Product; onClose: () => void }) {
     <Modal title={isNew ? 'Add product' : p.sku} side onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" onClick={async () => (await run(api.saveProduct({ ...v, sku: v.sku.trim() }), 'Product saved')) && onClose()}>Save product</Button></>}>
       <div className="form">
         <Field label="Brand"><select value={v.brandId} onChange={e => set({ brandId: e.target.value })}>{db.brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
-        {text('sku', 'SKU')}
+        {api.sample || isNew ? text('sku', 'SKU') : <Field label="SKU" hint="Cannot be changed."><input value={v.sku} disabled /></Field>}
         {text('name', 'Product name')}
         {text('pattern', 'Pattern')}
         <Field label="Kind"><select value={v.kind} onChange={e => set({ kind: e.target.value as Product['kind'] })}><option value="tyre">Tyre</option><option value="tube">Tube</option></select></Field>
@@ -76,10 +76,11 @@ function Editor({ p, onClose }: { p: Product; onClose: () => void }) {
         <Field label="Condition" hint="Retread and refurbished need release approval."><select value={v.condition} onChange={e => set({ condition: e.target.value as Product['condition'], active: e.target.value === 'new' && v.active })}><option value="new">New</option><option value="retread">Retread</option><option value="refurbished">Refurbished</option></select></Field>
         <Field label="M.R.P. (₹)"><input type="number" min={0} value={v.mrp ? v.mrp / 100 : ''} onChange={e => set({ mrp: Math.round(+e.target.value * 100) })} /></Field>
         <Field label="Warranty (months)"><input type="number" min={0} value={v.warrantyMonths} onChange={e => set({ warrantyMonths: +e.target.value })} /></Field>
-        <Field label="Fits (verified vehicles)" hint="Comma separated. Staff still verify before mounting." wide><input value={v.fitment.join(', ')} onChange={e => set({ fitment: e.target.value.split(',').map(s => s.replace(/^\s+/, '')) })} /></Field>
+        {api.sample && <><Field label="Fits (verified vehicles)" hint="Comma separated. Staff still verify before mounting." wide><input value={v.fitment.join(', ')} onChange={e => set({ fitment: e.target.value.split(',').map(s => s.replace(/^\s+/, '')) })} /></Field>
         <label className="row"><input type="checkbox" checked={v.tubeless} onChange={e => set({ tubeless: e.target.checked })} />Tubeless</label>
         <label className="row"><input type="checkbox" checked={v.compliance} onChange={e => set({ compliance: e.target.checked })} />Compliance evidence on file</label>
-        <label className="row wide"><input type="checkbox" checked={v.hasImages} onChange={e => set({ hasImages: e.target.checked })} />Product photos uploaded</label>
+        <label className="row wide"><input type="checkbox" checked={v.hasImages} onChange={e => set({ hasImages: e.target.checked })} />Product photos uploaded</label></>}
+        {!api.sample && <label className="row"><input type="checkbox" checked={v.tubeless} onChange={e => set({ tubeless: e.target.checked })} />Tubeless</label>}
       </div>
       <Note>Never suggest a tyre from rim size alone: load, speed and construction must match too.</Note>
     </Modal>
@@ -110,17 +111,18 @@ function Import({ onClose, onDone }: { onClose: () => void; onDone: () => void }
 }
 
 function Imports() {
-  const db = useDb()
+  const db = useDb(), me = useMe()!
+  const publish = api.sample || me.role === 'owner'
   if (!db.imports.length) return <Card><Empty title="No imports yet" hint="Import CSV stages rows for approval. Nothing goes live until you activate it." /></Card>
   return (
     <Card flush><div className="table-scroll"><table>
       <thead><tr><th>File</th><th>Staged by</th><th className="num">Rows</th><th className="num">Rejected</th><th>State</th><th /></tr></thead>
       <tbody>{db.imports.map(b => (
-        <tr key={b.id}><td><strong>{b.file}</strong><span className="sub">{dateTime(b.at)}</span></td><td>{b.by}</td><td className="num">{b.products.length}</td><td className="num">{b.errors}</td>
+        <tr key={b.id}><td><strong>{b.file}</strong><span className="sub">{dateTime(b.at)}</span></td><td>{b.by || '—'}</td><td className="num">{b.rows ?? b.products.length}</td><td className="num">{b.errors}</td>
           <td><Badge tone={b.status === 'approved' ? 'good' : b.status === 'staged' ? 'warn' : 'neutral'}>{cap(b.status)}</Badge></td>
           <td className="num"><span className="row" style={{ justifyContent: 'flex-end' }}>
-            {b.status === 'staged' && <Button size="sm" variant="primary" onClick={() => run(api.approveImport(b.id), 'Added to the catalogue')}>Approve</Button>}
-            {b.status !== 'rolled_back' && <Button size="sm" variant="danger" onClick={async () => { const r = await ask({ title: 'Roll back this import', confirm: 'Roll back', danger: true, reason: 'Reason' }); if (r) run(api.rollbackImport(b.id, r), 'Rolled back') }}>Roll back</Button>}
+            {publish && b.status === 'staged' && <><Button size="sm" variant="primary" onClick={() => run(api.approveImport(b.id), 'Added to the catalogue')}>Approve</Button><Button size="sm" onClick={() => run(api.rejectImport(b.id), 'Import rejected')}>Reject</Button></>}
+            {publish && b.status === 'approved' && <Button size="sm" variant="danger" onClick={async () => { const r = await ask({ title: 'Roll back this import', confirm: 'Roll back', danger: true, reason: 'Reason' }); if (r) run(api.rollbackImport(b.id, r), 'Rolled back') }}>Roll back</Button>}
           </span></td></tr>
       ))}</tbody>
     </table></div></Card>

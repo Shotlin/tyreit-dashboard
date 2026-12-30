@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { useMe } from './data'
+import { api, useDb, useMe } from './data'
 import { can, home, type Cap } from './data/roles'
 import { Card, Empty, Overlays } from './ui/kit'
 import { Shell } from './ui/shell'
@@ -32,11 +32,11 @@ function Guard({ cap, children }: { cap: Cap; children: ReactNode }) {
 }
 
 export default function App() {
-  const me = useMe()
+  const me = useMe(), db = useDb()
   const g = (cap: Cap, el: ReactNode) => <Guard cap={cap}>{el}</Guard>
   return (
     <BrowserRouter>
-      {!me ? <Login /> : (
+      {!me ? <Login /> : !api.sample && !db.ready ? <Empty title="Loading…" /> : (
         <Suspense fallback={<Empty title="Loading…" />}>
           <Routes>
             <Route path="field/driver" element={g('field.driver', <Driver />)} />

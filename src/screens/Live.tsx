@@ -41,7 +41,7 @@ export default function Live() {
                       {done ? <Badge tone="good">Done</Badge> : <Countdown due={due(o)} />}
                       {act && o.status === 'awaiting_confirmation' && <Button size="sm" variant="primary" onClick={() => run(api.advanceOrder(o.id, 'awaiting_payment'), `${o.no} stock reserved`)}>Confirm stock</Button>}
                       {act && o.status === 'confirmed' && <Link className="btn sm" to={`/logistics?q=${o.no}`}>Assign</Link>}
-                      {act && o.status === 'ready' && <Button size="sm" onClick={() => run(api.advanceOrder(o.id, 'fulfilled'), `${o.no} handed over`)}>Handed over</Button>}
+                      {act && o.status === 'ready' && api.steps(o).includes('fulfilled') && <Button size="sm" onClick={() => run(api.advanceOrder(o.id, 'fulfilled'), `${o.no} handed over`)}>Handed over</Button>}
                     </div>
                   </article>
                 )

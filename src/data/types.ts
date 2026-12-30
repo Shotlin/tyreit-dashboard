@@ -22,6 +22,8 @@ export type Partner = {
   status: PartnerStatus; role: 'primary' | 'backup'; brandIds: ID[]; isOwn: boolean
   kyc: Record<KycKey, boolean>
   commissionPct: number; settlementDays: number; slaMinutes: number; accountRef: string; warrantyNote: string
+  /** Free-text commission terms, as the server stores them. */
+  terms?: string
   joinedAt: number
   score: { acceptance: number; confirmMins: number; onTime: number; stockAccuracy: number; returnRate: number }
 }
@@ -45,6 +47,10 @@ export type Offer = {
   sellAtMrp: boolean
   /** The owner's override of that choice. */
   ownerForcesDiscount: boolean
+  /** The price the server has published for this listing, and the owner's fixed override. */
+  price?: number | null; override?: number | null
+  /** Server: listings and net price changes wait for the owner. */
+  status?: 'pending_approval' | 'active' | 'paused' | 'rejected'; proposedNet?: number | null; blocked?: string | null
 }
 
 export type PriceRule = {
@@ -58,10 +64,14 @@ export type OrderStatus =
   | 'awaiting_confirmation' | 'awaiting_payment' | 'confirmed' | 'in_progress'
   | 'out_for_delivery' | 'ready' | 'fulfilled' | 'completed' | 'cancelled' | 'expired'
 
-export type OrderLine = { productId: ID; offerId: ID; qty: number; unit: number; net: number; mrp: number }
-export type SubOrder = { id: ID; partnerId: ID; lines: number[]; accepted: boolean | null; invoiceNo?: string }
+export type OrderLine = { id?: ID; productId: ID; offerId: ID; qty: number; unit: number; net: number; mrp: number }
+export type SubOrder = {
+  id: ID; partnerId: ID; lines: number[]; accepted: boolean | null; invoiceNo?: string
+  /** Server part status, held flag and the partner's reason for refusing. */
+  status?: string; held?: boolean; rejectReason?: string
+}
 export type ChangeRequest = {
-  kind: 'modify' | 'cancel' | 'return' | 'replace'; note: string; at: number; status: 'open' | 'approved' | 'rejected'
+  id?: ID; kind: 'modify' | 'cancel' | 'return' | 'replace'; note: string; at: number; status: 'open' | 'approved' | 'rejected' | 'completed'
   lineIndex?: number; newProductId?: ID; newQty?: number
 }
 export type Order = {
@@ -70,7 +80,7 @@ export type Order = {
   localityId: ID; address: string; location?: { lat: number; lng: number; source: 'whatsapp' | 'app'; at: number }
   lines: OrderLine[]; subOrders: SubOrder[]
   fees: { delivery: number; pickup: number; services: number }; discount: number
-  payment: { status: 'none' | 'pending' | 'paid' | 'failed' | 'refunded' | 'part_refunded'; method: string; ref: string; paidAt?: number }
+  payment: { status: 'none' | 'pending' | 'paid' | 'failed' | 'refund_pending' | 'refunded' | 'part_refunded'; method: string; ref: string; paidAt?: number }
   source: 'app' | 'web' | 'walk-in'
   timeline: { at: number; label: string; by: string }[]
   request?: ChangeRequest
@@ -78,12 +88,12 @@ export type Order = {
 
 export type Refund = {
   id: ID; orderId: ID; amount: number; reason: string; at: number
-  status: 'awaiting_approval' | 'processing' | 'processed' | 'rejected'; requestedBy: string; decidedBy?: string
+  status: 'awaiting_approval' | 'processing' | 'processed' | 'failed' | 'rejected'; requestedBy: string; decidedBy?: string
 }
 
 export type ExceptionType =
   | 'payment_pending' | 'stale_stock' | 'missed_sla' | 'partner_rejected' | 'cancellation_refund' | 'wrong_tyre'
-  | 'missed_appointment' | 'failed_delivery' | 'change_request' | 'payment_mismatch'
+  | 'missed_appointment' | 'failed_delivery' | 'change_request' | 'payment_mismatch' | 'late_payment' | 'no_partner'
 export type Exception = {
   id: ID; type: ExceptionType; title: string; detail: string; severity: 'critical' | 'high' | 'normal'
   openedAt: number; dueAt: number; assigneeId?: ID; status: 'open' | 'resolved'; resolution?: string; link: string
@@ -91,31 +101,36 @@ export type Exception = {
 
 export type TaskType = 'tyre_transfer' | 'tyre_delivery' | 'vehicle_pickup' | 'vehicle_return'
 export type TaskStatus = 'open' | 'assigned' | 'collected' | 'in_transit' | 'received' | 'completed' | 'failed'
-export type Custody = { photos: number; odometer: number; fuel: string; keys: number; damage: string; acknowledged: boolean }
+export type Custody = { photos: number; odometer: number; fuel: string; keys?: number; damage: string; acknowledged: boolean }
+/** A task carries what a driver needs, because drivers cannot read orders. */
 export type Task = {
   id: ID; type: TaskType; orderId: ID; driverId?: ID; status: TaskStatus; scheduledAt: number; localityId: ID; km: number
   otp: string; custody?: Custody; failReason?: string
+  orderNo: string; contact: { name: string; phone: string }; from: string; to: string
+  point?: { lat: number; lng: number }; items?: string; notes?: string
 }
 
 export type Driver = {
   id: ID; staffId?: ID; name: string; phone: string; licenceNo: string; licenceUntil: number
-  vehicle: 'Bike' | 'Three-wheeler' | 'Van' | 'Car'; insuredUntil: number; available: boolean
+  /** 0 in a date means nothing is recorded. */
+  vehicle: string; insuredUntil: number; available: boolean; insuranceRef?: string; vehicleNo?: string
 }
 
 export type Service = { id: ID; name: string; price: number; was: number; per: 'tyre' | 'vehicle'; minutes: number; active: boolean }
 
-export type JobStatus = 'scheduled' | 'checked_in' | 'in_progress' | 'awaiting_approval' | 'completed' | 'refused' | 'no_show'
+export type JobStatus = 'scheduled' | 'checked_in' | 'in_progress' | 'awaiting_approval' | 'completed' | 'refused' | 'no_show' | 'cancelled'
 export type Job = {
   id: ID; orderId?: ID; customerId: ID; bay: number; techId: ID; start: number; minutes: number; status: JobStatus
+  customer: { name: string; phone: string }; technicianName?: string
   vehicle: { reg: string; model: string; year: number; odometer: number }
   preCheck: string; fitmentChecked: boolean; signedOff: boolean
-  services: { serviceId: ID; qty: number; price: number; free: boolean; approved: boolean | null }[]
+  services: { serviceId: ID; name?: string; qty: number; price: number; free: boolean; approved: boolean | null }[]
 }
 
 export type Ticket = {
   id: ID; no: string; orderId?: ID; customerId: ID; subject: string; category: string
   priority: 'urgent' | 'high' | 'normal'; status: 'open' | 'waiting' | 'escalated' | 'closed'
-  createdAt: number; dueAt: number; assigneeId?: ID
+  createdAt: number; dueAt: number | null; assigneeId?: ID
   messages: { at: number; by: string; text: string; internal: boolean }[]
 }
 
@@ -124,11 +139,13 @@ export type Customer = {
   consent: { whatsapp: boolean; marketing: boolean }
   vehicles: { reg: string; model: string; year: number }[]
   firstOfferUsed: boolean
+  /** Server totals, used when not every order is loaded. */
+  totals?: { orders: number; spent: number }
 }
 
 export type Locality = { id: ID; name: string; pin: string; lat: number; lng: number; served: boolean }
 
-export type LedgerType = 'charge' | 'partner_net' | 'commission' | 'service_income' | 'delivery_income' | 'gateway_fee' | 'refund' | 'adjustment'
+export type LedgerType = 'charge' | 'partner_net' | 'commission' | 'service_income' | 'delivery_income' | 'gateway_fee' | 'refund' | 'adjustment' | 'expense' | 'payout'
 export type LedgerEntry = { id: ID; at: number; orderId: ID; partnerId?: ID; type: LedgerType; amount: number; note: string }
 
 export type Settlement = {
@@ -144,8 +161,8 @@ export type Coupon = {
 }
 
 export type ImportBatch = {
-  id: ID; at: number; by: string; file: string; status: 'staged' | 'approved' | 'rolled_back'
-  products: Product[]; errors: number
+  id: ID; at: number; by: string; file: string; status: 'staged' | 'approved' | 'rolled_back' | 'rejected'
+  products: Product[]; errors: number; rows?: number
 }
 
 export type Settings = {
@@ -153,7 +170,8 @@ export type Settings = {
   sameDay: { enabled: boolean; bufferMin: number; cutoffHour: number }
   pickup: { fee: number; radiusKm: number }
   delivery: { minPerTyre: number; slabs: { km: number; perTyre: number }[] }
-  pricing: { marginFloor: number; gatewayPct: number; rounding: 'x99' | 'x9' | 'none' }
+  /** near9 is the server's rule: the nearest rupee amount ending in 9. */
+  pricing: { marginFloor: number; gatewayPct: number; rounding: 'x99' | 'x9' | 'near9' | 'none' }
   refunds: { opsLimit: number }
   sla: { confirmMin: number; assignMin: number; stockStaleHours: number; holdMin: number; ticketHours: number }
   returnsPolicy: string
@@ -163,12 +181,12 @@ export type Settings = {
 }
 
 export type Audit = {
-  id: ID; at: number; actorId: ID; actor: string; role: Role; area: string; action: string; target: string
+  id: ID; at: number; actorId: ID; actor: string; role: Role | string; area: string; action: string; target: string
   reason?: string; before?: string; after?: string
 }
 
 export type Db = {
-  version: number; seededAt: number
+  version: number; seededAt: number; ready?: boolean; problem?: string
   staff: Staff[]; partners: Partner[]; brands: Brand[]; products: Product[]; offers: Offer[]; rules: PriceRule[]
   orders: Order[]; refunds: Refund[]; exceptions: Exception[]; tasks: Task[]; drivers: Driver[]; services: Service[]
   jobs: Job[]; tickets: Ticket[]; customers: Customer[]; localities: Locality[]; ledger: LedgerEntry[]

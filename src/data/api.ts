@@ -1,12 +1,31 @@
-/* The one interface between the screens and the data.
-   Today src/data/mock.ts implements it. When Tyre It Backend/contract/ lands, an HTTP adapter implements the same
-   thing: snapshot() returns the cached collections, every command calls an endpoint and then refreshes the cache. */
+/* The one interface between the screens and the data. src/data/mock.ts implements it over sample data;
+   src/data/server.ts implements it over the backend: snapshot() returns the cached collections, every command calls
+   an endpoint and then reloads. */
 import type * as T from './types'
 
 export type NewPartner = Pick<T.Partner, 'name' | 'gstin' | 'contactName' | 'phone' | 'address' | 'localityId' | 'lat' | 'lng' | 'brandIds' | 'role' | 'commissionPct' | 'settlementDays' | 'slaMinutes' | 'accountRef' | 'warrantyNote' | 'kyc'>
 export type NewStaff = Pick<T.Staff, 'name' | 'role' | 'phone' | 'email' | 'refundLimit'>
+export type NewJob = {
+  /** Sample data: an existing customer. */
+  customerId?: T.ID
+  /** Server: an order, or a walk-in. */
+  orderNo?: string; walkIn?: { name: string; phone: string; vehicle: string }
+  partnerId?: T.ID; date: string; slot: string; bay: number; techId: T.ID; tyres: number
+}
+export type NewAdjustment = { orderNo: string; debit: string; credit: string; partnerId?: T.ID; amount: number; reason: string }
+export type ReconcileResult = { checked: number; issues: { kind: string; ref: string; detail: string }[] }
+export type Challenge = { id: string; kind: 'staff' | 'phone'; devCode?: string }
+/** Real sign-in. Owner, operations and accounts use a password then a code; drivers and technicians a phone code. */
+export type ServerAuth = {
+  password(phone: string, password: string): Promise<Challenge>
+  phoneCode(phone: string): Promise<Challenge>
+  verify(challenge: Challenge, code: string): Promise<T.Staff>
+}
 
 export interface DashboardApi {
+  /** True on sample data. Screens use it to hide what only one side can do. */
+  readonly sample: boolean
+  readonly serverAuth?: ServerAuth
   snapshot(): T.Db
   subscribe(listener: () => void): () => void
   refresh(): void
@@ -14,7 +33,12 @@ export interface DashboardApi {
   signIn(staffId: string, code: string): Promise<T.Staff>
   signOut(): void
 
+  /** The status changes staff can make from here. */
+  steps(order: T.Order): T.OrderStatus[]
   advanceOrder(orderId: string, to: T.OrderStatus): Promise<void>
+  releasePart(orderId: string, subId: string): Promise<void>
+  previewModify(orderId: string, o: { productId: string; qty: number }): Promise<{ delta: number; message: string }>
+  completeRequest(orderId: string, note: string): Promise<void>
   /** Sample data only: stands in for the payment provider's signed webhook. */
   simulatePayment(orderId: string): Promise<void>
   rejectSubOrder(orderId: string, subId: string, reason: string): Promise<void>
@@ -45,10 +69,13 @@ export interface DashboardApi {
   setProductsActive(ids: string[], active: boolean, reason: string): Promise<void>
   stageImport(file: string, products: T.Product[], errors: number): Promise<void>
   approveImport(batchId: string): Promise<void>
+  rejectImport(batchId: string): Promise<void>
   rollbackImport(batchId: string, reason: string): Promise<void>
 
   adjustStock(offerId: string, qty: number, quarantined: number, reason: string): Promise<void>
   reconfirmStock(offerIds: string[]): Promise<void>
+  /** A new listing or a partner's new net price, waiting for the owner. */
+  decideOffer(offerId: string, approve: boolean, reason: string): Promise<void>
 
   proposeRule(rule: Omit<T.PriceRule, 'id' | 'status' | 'createdBy'>): Promise<void>
   decideRule(ruleId: string, approve: boolean, reason: string, overrideFloor?: boolean): Promise<void>
@@ -56,12 +83,15 @@ export interface DashboardApi {
   setMrpChoice(offerIds: string[], patch: { sellAtMrp?: boolean; ownerForcesDiscount?: boolean }, reason: string): Promise<void>
 
   assignTasks(taskIds: string[], driverId: string): Promise<void>
-  updateTask(taskId: string, status: T.TaskStatus, extra?: { custody?: T.Custody; failReason?: string; otp?: string }): Promise<void>
+  updateTask(taskId: string, status: T.TaskStatus, extra?: { custody?: T.Custody; failReason?: string; otp?: string; photos?: File[]; odometer?: number }): Promise<void>
+  saveDriver(d: T.Driver): Promise<void>
   saveLocality(l: T.Locality): Promise<void>
   setLocalitiesServed(ids: string[], served: boolean): Promise<void>
   importLocalities(rows: T.Locality[]): Promise<void>
 
-  createJob(job: Omit<T.Job, 'id' | 'status' | 'fitmentChecked' | 'signedOff' | 'preCheck'>): Promise<void>
+  createJob(job: NewJob): Promise<void>
+  /** Free times for a day, for booking. */
+  slots(date: string): Promise<string[]>
   updateJob(jobId: string, patch: Partial<Pick<T.Job, 'status' | 'fitmentChecked' | 'preCheck' | 'start' | 'bay' | 'techId'>>): Promise<void>
   addJobService(jobId: string, serviceId: string, qty: number): Promise<void>
   decideJobService(jobId: string, index: number, approved: boolean): Promise<void>
@@ -76,8 +106,11 @@ export interface DashboardApi {
 
   setSettlement(id: string, status: T.Settlement['status'], bankRef?: string): Promise<void>
   adjustMismatch(id: string, note: string): Promise<void>
+  reconcile(): Promise<ReconcileResult>
+  postAdjustment(a: NewAdjustment): Promise<void>
 
-  inviteStaff(s: NewStaff): Promise<void>
+  /** On the server, password roles get their first password and authenticator secret back once. */
+  inviteStaff(s: NewStaff): Promise<{ password: string; totpSecret: string } | null>
   setStaff(id: string, patch: Partial<Pick<T.Staff, 'role' | 'active' | 'refundLimit'>>, reason: string): Promise<void>
 
   updateSettings(patch: Partial<T.Settings>, reason: string): Promise<void>

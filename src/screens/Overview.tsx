@@ -22,14 +22,16 @@ export default function Overview() {
     const ledger = db.ledger.filter(e => e.at >= from)
     const sum = (type: string) => ledger.filter(e => e.type === type).reduce((t, e) => t + e.amount, 0)
     const settledOrders = new Set(db.settlements.filter(s => s.status === 'paid').flatMap(s => s.orderIds))
-    const commission = sum('commission')
+    // Operations cannot read the ledger on the server, so the order lines answer for them.
+    const commission = db.ledger.length ? sum('commission') : paid.reduce((t, o) => t + o.lines.reduce((a, x) => a + (x.unit - x.net) * x.qty, 0), 0)
     const days = Array.from({ length: 14 }, (_, i) => {
       const start = sinceDays(14 - i), list = db.orders.filter(o => o.createdAt >= start && o.createdAt < start + DAY)
       return { label: date(start), orders: list.length, sales: list.filter(isPaid).reduce((t, o) => t + o.lines.reduce((a, x) => a + x.unit * x.qty, 0), 0) }
     })
     const brandSales = new Map<string, number>(), segment = new Map<Segment, number>()
     for (const o of paid) for (const x of o.lines) {
-      const p = l.products.get(x.productId)!
+      const p = l.products.get(x.productId)
+      if (!p) continue
       brandSales.set(p.brandId, (brandSales.get(p.brandId) ?? 0) + x.unit * x.qty)
       segment.set(p.segment, (segment.get(p.segment) ?? 0) + x.qty)
     }
@@ -38,7 +40,8 @@ export default function Overview() {
     const perCustomer = new Map<string, number>()
     for (const o of allPaid) perCustomer.set(o.customerId, (perCustomer.get(o.customerId) ?? 0) + 1)
     const active = db.partners.filter(p => p.status === 'active' && p.role === 'primary')
-    const avg = (f: (p: (typeof active)[number]) => number) => Math.round(active.reduce((t, p) => t + f(p), 0) / Math.max(1, active.length))
+    // A score of -1 means it is not measured yet.
+    const avg = (f: (p: (typeof active)[number]) => number) => { const v = active.map(f).filter(n => n >= 0); return v.length ? Math.round(v.reduce((t, n) => t + n, 0) / v.length) : -1 }
     const contribution = db.ledger.filter(e => e.at >= sinceDays(30) && ['commission', 'service_income', 'delivery_income', 'gateway_fee'].includes(e.type)).reduce((t, e) => t + e.amount, 0)
     return {
       orders, paid,
@@ -46,10 +49,10 @@ export default function Overview() {
       completed: orders.filter(o => o.status === 'completed').length,
       commission,
       settled: ledger.filter(e => e.type === 'commission' && settledOrders.has(e.orderId)).reduce((t, e) => t + e.amount, 0),
-      refunds: -sum('refund'),
+      refunds: db.ledger.length ? -sum('refund') : db.refunds.filter(r => r.status === 'processed' && r.at >= from).reduce((t, r) => t + r.amount, 0),
       visits: db.jobs.filter(j => j.status === 'completed' && j.start >= from).length,
       days,
-      brands: [...brandSales].map(([id, value]) => ({ label: l.brands.get(id)!.name, value, key: id })).sort((a, b) => b.value - a.value),
+      brands: [...brandSales].map(([id, value]) => ({ label: l.brands.get(id)?.name ?? id, value, key: id })).sort((a, b) => b.value - a.value),
       segments: [...segment].map(([k, value]) => ({ label: SEGMENT_NAME[k], value })).sort((a, b) => b.value - a.value),
       funnel: [
         ['Placed', orders.length], ['Stock confirmed', orders.filter(o => !['awaiting_confirmation'].includes(o.status) && !(o.status === 'cancelled' && !o.payment.paidAt)).length],
@@ -132,7 +135,7 @@ export default function Overview() {
             ['Service attach rate', `${k.attach}%`, k.attach, 35, false],
             ['Repeat customers', `${k.repeat}%`, k.repeat, 20, false],
           ] as [string, string, number, number, boolean][]).map(([label, shown, v, target, low]) => (
-            <div key={label}><span className="stat-label">{label}</span><strong style={{ fontSize: 20 }}>{shown}</strong><Meter value={v} target={target} lowerIsBetter={low} /><small className="muted">Target {low ? 'at most' : 'at least'} {target}{label.includes('time') ? ' min' : '%'}</small></div>
+            <div key={label}><span className="stat-label">{label}</span><strong style={{ fontSize: 20 }}>{v < 0 ? 'Not measured' : shown}</strong>{v >= 0 && <Meter value={v} target={target} lowerIsBetter={low} />}<small className="muted">Target {low ? 'at most' : 'at least'} {target}{label.includes('time') ? ' min' : '%'}</small></div>
           ))}
           <div><span className="stat-label">Contribution per paid order</span><strong style={{ fontSize: 20 }}>{inr(k.perOrder)}</strong><small className="sub">Before driver, staff and marketing cost</small></div>
         </div>

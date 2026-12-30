@@ -3,8 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Plus, Upload } from 'lucide-react'
 import { api } from '../data'
 import { deliveryFee, nearestPartner, parseCsv, pickupAllowed } from '../data/rules'
-import type { Locality, Task } from '../data/types'
-import { cap, date, dateTime, exportCsv, inr, when } from '../lib/format'
+import type { Driver, Locality, Task } from '../data/types'
+import { cap, date, dateTime, dayInput, dayStart, exportCsv, inr, when } from '../lib/format'
 import { Badge, Button, Card, Field, Modal, Note, PageHeader, Stat, Switch, Tabs, run, toast, type Tone } from '../ui/kit'
 import { DataTable } from '../ui/table'
 import { useLookups } from './common'
@@ -39,13 +39,13 @@ export default function Logistics() {
             bulk={(ids, clear) => (
               <select aria-label="Assign driver" value="" style={{ width: 'auto' }} onChange={e => e.target.value && assign(ids, e.target.value, clear)}>
                 <option value="">Assign driver…</option>
-                {db.drivers.map(d => <option key={d.id} value={d.id}>{d.name} · {d.vehicle}</option>)}
+                {db.drivers.map(d => <option key={d.id} value={d.id}>{[d.name, d.vehicle].filter(Boolean).join(' · ')}</option>)}
               </select>
             )}
             columns={[
-              { key: 'order', label: 'Order', value: t => l.orders.get(t.orderId)?.no ?? '', render: t => <Link className="link" onClick={e => e.stopPropagation()} to={`/orders/${t.orderId}`}>{l.orders.get(t.orderId)?.no}</Link> },
+              { key: 'order', label: 'Order', value: t => t.orderNo, render: t => <Link className="link" onClick={e => e.stopPropagation()} to={`/orders/${t.orderId}`}>{t.orderNo}</Link> },
               { key: 'type', label: 'Task', value: t => cap(t.type) },
-              { key: 'where', label: 'Where', value: t => `${l.localities.get(t.localityId)?.name} ${t.km} km`, render: t => <>{l.localities.get(t.localityId)?.name}<span className="sub">{t.km} km from partner</span></>, hide: 'sm' },
+              { key: 'where', label: 'Where', value: t => (api.sample ? `${l.localities.get(t.localityId)?.name} ${t.km} km` : `${t.from} to ${t.to}`), render: t => (api.sample ? <>{l.localities.get(t.localityId)?.name}<span className="sub">{t.km} km from partner</span></> : <>{t.from}<span className="sub">to {t.to}</span></>), hide: 'sm' },
               { key: 'at', label: 'Due', value: t => t.scheduledAt, render: t => when(t.scheduledAt), hide: 'sm' },
               { key: 'driver', label: 'Driver', value: t => l.drivers.get(t.driverId ?? '')?.name ?? 'Unassigned', render: t => (['open', 'assigned', 'failed'].includes(t.status) ? (
                 <select aria-label="Driver" value={t.driverId ?? ''} style={{ width: 'auto' }} onClick={e => e.stopPropagation()} onChange={e => e.target.value && run(api.assignTasks([t.id], e.target.value), 'Driver assigned')}>
@@ -65,17 +65,18 @@ export default function Logistics() {
 }
 
 function Evidence({ id, onClose }: { id: string; onClose: () => void }) {
-  const l = useLookups(), t = l.db.tasks.find(x => x.id === id)!, o = l.orders.get(t.orderId)!, c = l.customers.get(o.customerId)!
+  const { db } = useLookups(), t = db.tasks.find(x => x.id === id)!
   return (
-    <Modal title={`${o.no}: ${cap(t.type)}`} onClose={onClose}>
-      <p><Badge tone={TASK_TONE[t.status]}>{cap(t.status)}</Badge> {c.name} · {c.phone}<span className="sub">{o.address}</span></p>
+    <Modal title={`${t.orderNo}: ${cap(t.type)}`} onClose={onClose}>
+      <p><Badge tone={TASK_TONE[t.status]}>{cap(t.status)}</Badge> {t.contact.name} · {t.contact.phone}<span className="sub">{t.from} → {t.to}</span></p>
+      {t.notes && <Note>{t.notes}</Note>}
       {t.custody ? (
         <div className="stack">
           <strong>Vehicle handover record</strong>
-          <p>{t.custody.photos} photos · odometer {t.custody.odometer.toLocaleString('en-IN')} km · fuel {t.custody.fuel} · {t.custody.keys} key{t.custody.keys === 1 ? '' : 's'}<span className="sub">Damage noted: {t.custody.damage || 'none'}</span></p>
+          <p>{t.custody.photos} photos · odometer {t.custody.odometer.toLocaleString('en-IN')} km · fuel {t.custody.fuel}{t.custody.keys !== undefined && ` · ${t.custody.keys} key${t.custody.keys === 1 ? '' : 's'}`}<span className="sub">Damage noted: {t.custody.damage || 'none'}</span></p>
           <Badge tone={t.custody.acknowledged ? 'good' : 'bad'}>{t.custody.acknowledged ? 'Customer acknowledged' : 'Not acknowledged'}</Badge>
         </div>
-      ) : <Note>{t.type.startsWith('vehicle') ? 'The driver records photos, odometer, fuel, keys and damage, and the customer acknowledges, before the vehicle moves.' : 'This task is closed with the customer’s one-time code.'}</Note>}
+      ) : <Note>{t.type.startsWith('vehicle') ? 'The driver records photos, odometer, fuel, keys and damage, and the customer acknowledges, before the vehicle moves.' : api.sample || t.type === 'tyre_delivery' ? 'This task is closed with the customer’s one-time code.' : 'The driver closes this when the tyres reach the service partner.'}</Note>}
       <p className="muted small">The one-time code is sent to the customer and is not shown to drivers.</p>
     </Modal>
   )
@@ -83,17 +84,42 @@ function Evidence({ id, onClose }: { id: string; onClose: () => void }) {
 
 function Drivers() {
   const { db } = useLookups()
+  const [edit, setEdit] = useState<Driver | null>(null)
   const soon = Date.now() + 30 * 86400000
-  const badge = (t: number) => (t < Date.now() ? <Badge tone="bad">Expired {date(t)}</Badge> : t < soon ? <Badge tone="warn">Ends {date(t)}</Badge> : <span>{new Date(t).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</span>)
+  const papers = (d: Driver) => d.licenceUntil > Date.now() && d.insuredUntil > Date.now()
+  const badge = (t: number) => (!t ? <Badge tone="warn">Not recorded</Badge> : t < Date.now() ? <Badge tone="bad">Expired {date(t)}</Badge> : t < soon ? <Badge tone="warn">Ends {date(t)}</Badge> : <span>{new Date(t).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</span>)
   return (
     <Card flush><div className="table-scroll"><table>
-      <thead><tr><th>Driver</th><th>Vehicle</th><th>Licence until</th><th>Insurance until</th><th className="num">Open tasks</th><th>Can take work</th></tr></thead>
+      <thead><tr><th>Driver</th><th>Vehicle</th><th>Licence until</th><th>Insurance until</th><th className="num">Open tasks</th><th>Can take work</th><th /></tr></thead>
       <tbody>{db.drivers.map(d => (
-        <tr key={d.id}><td><strong>{d.name}</strong><span className="sub">{d.phone} · {d.licenceNo}</span></td><td>{d.vehicle}</td><td>{badge(d.licenceUntil)}</td><td>{badge(d.insuredUntil)}</td>
+        <tr key={d.id}><td><strong>{d.name}</strong><span className="sub">{[d.phone, d.licenceNo].filter(Boolean).join(' · ')}</span></td><td>{d.vehicle || '—'}{d.vehicleNo && <span className="sub">{d.vehicleNo}</span>}</td><td>{badge(d.licenceUntil)}</td><td>{badge(d.insuredUntil)}</td>
           <td className="num">{db.tasks.filter(t => t.driverId === d.id && t.status !== 'completed').length}</td>
-          <td>{d.available && d.licenceUntil > Date.now() && d.insuredUntil > Date.now() ? <Badge tone="good">Yes</Badge> : <Badge tone="bad">No</Badge>}</td></tr>
+          <td>{d.available && papers(d) ? <Badge tone="good">Yes</Badge> : d.available && !api.sample ? <Badge tone="warn">Tyres only</Badge> : <Badge tone="bad">No</Badge>}</td>
+          <td className="num"><Button size="sm" onClick={() => setEdit(d)}>Papers</Button></td></tr>
       ))}</tbody>
-    </table></div></Card>
+    </table></div>
+    {edit && <Papers d={edit} onClose={() => setEdit(null)} />}
+    </Card>
+  )
+}
+
+function Papers({ d, onClose }: { d: Driver; onClose: () => void }) {
+  const [v, setV] = useState(d)
+  const set = (patch: Partial<Driver>) => setV(x => ({ ...x, ...patch }))
+  const day = (label: string, value: number, onChange: (n: number) => void) => <Field label={label}><input type="date" value={value ? dayInput(value) : ''} onChange={e => onChange(e.target.value ? dayStart(e.target.value) : 0)} /></Field>
+  return (
+    <Modal title={`${d.name}: papers and vehicle`} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Keep as is</Button><Button variant="primary" onClick={async () => (await run(api.saveDriver(v), 'Saved')) && onClose()}>Save</Button></>}>
+      <div className="form">
+        <Field label="Licence number"><input value={v.licenceNo} onChange={e => set({ licenceNo: e.target.value })} /></Field>
+        {day('Licence until', v.licenceUntil, licenceUntil => set({ licenceUntil }))}
+        <Field label="Insurance reference"><input value={v.insuranceRef ?? ''} onChange={e => set({ insuranceRef: e.target.value })} /></Field>
+        {day('Insurance until', v.insuredUntil, insuredUntil => set({ insuredUntil }))}
+        <Field label="Vehicle"><input value={v.vehicle} onChange={e => set({ vehicle: e.target.value })} placeholder="Pickup van" /></Field>
+        <Field label="Vehicle number"><input value={v.vehicleNo ?? ''} onChange={e => set({ vehicleNo: e.target.value })} /></Field>
+        <label className="row wide"><input type="checkbox" checked={v.available} onChange={e => set({ available: e.target.checked })} />Taking work</label>
+      </div>
+      <Note>Picking up or returning a customer’s vehicle needs a licence and insurance that are still valid.</Note>
+    </Modal>
   )
 }
 
@@ -101,6 +127,7 @@ function ServiceMap() {
   const { db } = useLookups()
   const partners = db.partners.filter(p => p.status === 'active')
   const pts = [...db.localities, ...partners]
+  if (!pts.length) return <Note>Add localities to see the service area.</Note>
   const lat = pts.map(p => p.lat), lng = pts.map(p => p.lng)
   const pad = 0.035
   const box = { s: Math.min(...lat) - pad, n: Math.max(...lat) + pad, w: Math.min(...lng) - pad, e: Math.max(...lng) + pad }
@@ -117,7 +144,7 @@ function ServiceMap() {
         })}
         {partners.map(p => <rect key={p.id} x={x(p.lng) - 5} y={y(p.lat) - 5} width="10" height="10" rx="3" fill="#4b0d16" stroke="#fff" strokeWidth="1.5"><title>{p.name}</title></rect>)}
       </svg>
-      <div className="legend"><span><i style={{ background: '#4b0d16', borderRadius: 3 }} />Service partner</span><span><i style={{ background: '#13794a' }} />Pickup available</span><span><i style={{ background: '#8a5300' }} />Outside pickup radius</span><span><i style={{ border: '1.5px solid #7a5c59' }} />Switched off</span><span>Sample positions, not a street map.</span></div>
+      <div className="legend"><span><i style={{ background: '#4b0d16', borderRadius: 3 }} />Service partner</span><span><i style={{ background: '#13794a' }} />Pickup available</span><span><i style={{ background: '#8a5300' }} />Outside pickup radius</span><span><i style={{ border: '1.5px solid #7a5c59' }} />Switched off</span><span>{api.sample ? 'Sample positions' : 'Saved coordinates'}, not a street map.</span></div>
     </>
   )
 }
@@ -170,7 +197,7 @@ function Areas() {
             <Field label="Longitude"><input type="number" step="0.0001" value={edit.lng} onChange={e => setEdit({ ...edit, lng: +e.target.value })} /></Field>
             <label className="row wide"><input type="checkbox" checked={edit.served} onChange={e => setEdit({ ...edit, served: e.target.checked })} />We serve this area</label>
           </div>
-          <p className="muted small">Last checked {dateTime(db.seededAt)} against sample partner positions.</p>
+          {api.sample && <p className="muted small">Last checked {dateTime(db.seededAt)} against sample partner positions.</p>}
         </Modal>
       )}
     </div>

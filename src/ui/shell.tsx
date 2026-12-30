@@ -9,7 +9,7 @@ import { can, ROLE_NAME, type Cap } from '../data/roles'
 import { ago } from '../lib/format'
 import { isPaid } from '../data/rules'
 import { Logo } from './logo'
-import { Countdown } from './kit'
+import { Countdown, Note } from './kit'
 
 type Item = { to: string; label: string; icon: typeof Gauge; cap: Cap; count?: 'orders' | 'exceptions' | 'refunds' | 'tickets' | 'partners' }
 export const NAV: [string, Item[]][] = [
@@ -119,7 +119,7 @@ function Alerts({ onClose }: { onClose: () => void }) {
 }
 
 export function Shell() {
-  const me = useMe()!, counts = useCounts(), loc = useLocation()
+  const db = useDb(), me = useMe()!, counts = useCounts(), loc = useLocation()
   const [nav, setNav] = useState(false), [search, setSearch] = useState(false), [alerts, setAlerts] = useState(false), [menu, setMenu] = useState(false)
   useEffect(() => { setNav(false); scrollTo(0, 0) }, [loc.pathname])
   useEffect(() => {
@@ -145,7 +145,7 @@ export function Shell() {
             ) : null
           })}
         </nav>
-        <p className="sample"><FileText size={13} />Sample data. Nothing here is a real order or payment.</p>
+        <p className="sample"><FileText size={13} />{api.sample ? 'Sample data. Nothing here is a real order or payment.' : 'Connected to the Tyre It server.'}</p>
       </aside>
       <div className="backdrop" onClick={() => setNav(false)} />
       <div className="main">
@@ -159,11 +159,11 @@ export function Shell() {
           {menu && (
             <>
               <div className="catcher" onClick={() => setMenu(false)} />
-              <div className="popover menu"><p>{me.email}</p><button type="button" onClick={() => api.signOut()}><LogOut size={15} />Sign out or switch account</button></div>
+              <div className="popover menu"><p>{me.email || me.phone}</p><button type="button" onClick={() => api.signOut()}><LogOut size={15} />Sign out or switch account</button></div>
             </>
           )}
         </header>
-        <main id="main" tabIndex={-1}><Outlet /></main>
+        <main id="main" tabIndex={-1}>{db.problem && <Note tone="bad">{db.problem}</Note>}<Outlet /></main>
       </div>
       {search && <Palette onClose={() => setSearch(false)} />}
     </div>

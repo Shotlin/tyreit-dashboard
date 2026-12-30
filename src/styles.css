@@ -313,3 +313,5 @@ td strong { font-weight: 700; }
   .side, .top, .table-tools, .table-foot, .page-head .row, .toasts { display: none !important; }
   .app { display: block; }
 }
+
+code.secret { user-select: all; overflow-wrap: anywhere; }

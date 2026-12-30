@@ -15,4 +15,10 @@ const ALL: Cap[] = [...new Set<Cap>([...OPS, 'partners.approve', 'brands.assign'
 export const CAPS: Record<Role, Cap[]> = { owner: ALL, ops: OPS, accounts: ACCOUNTS, workshop: ['field.workshop'], driver: ['field.driver'] }
 export const can = (role: Role, cap: Cap) => CAPS[role].includes(cap)
 export const ROLE_NAME: Record<Role, string> = { owner: 'Owner', ops: 'Operations', accounts: 'Accounts', workshop: 'Workshop', driver: 'Driver' }
+/** The backend grants some roles less than the sample rules do, so the menu must not offer those screens. */
+export function applyServerRoles() {
+  const without = (role: Role, ...caps: Cap[]) => { CAPS[role] = CAPS[role].filter(c => !caps.includes(c)) }
+  without('ops', 'finance.view', 'marketing')
+  without('accounts', 'workshop', 'customers.view')
+}
 export const home = (role: Role) => (role === 'driver' ? '/field/driver' : role === 'workshop' ? '/field/workshop' : '/')

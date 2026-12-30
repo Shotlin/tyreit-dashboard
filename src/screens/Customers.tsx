@@ -24,7 +24,7 @@ export default function Customers() {
     }
     return m
   }, [db])
-  const of = (c: Customer) => stats.get(c.id) ?? { orders: 0, spent: 0, last: 0 }
+  const of = (c: Customer) => ({ last: 0, orders: 0, spent: 0, ...stats.get(c.id), ...c.totals })
   const close = () => setParams({ tab })
   return (
     <>
@@ -39,7 +39,7 @@ export default function Customers() {
               { key: 'consent', label: 'Consent', options: [['whatsapp', 'WhatsApp'], ['marketing', 'Marketing']], get: c => [c.consent.whatsapp ? 'whatsapp' : '', c.consent.marketing ? 'marketing' : ''] },
             ]}
             columns={[
-              { key: 'name', label: 'Customer', value: c => `${c.name} ${c.vehicles.map(v => v.reg).join(' ')}`, render: c => <><strong>{c.name}</strong><span className="sub">{c.vehicles[0]?.model} · {c.vehicles[0]?.reg}</span></> },
+              { key: 'name', label: 'Customer', value: c => `${c.name} ${c.vehicles.map(v => v.reg).join(' ')}`, render: c => <><strong>{c.name}</strong>{c.vehicles[0] && <span className="sub">{c.vehicles[0].model} · {c.vehicles[0].reg}</span>}</> },
               { key: 'phone', label: 'Phone', value: c => c.phone, hide: 'sm' },
               { key: 'area', label: 'Area', value: c => l.localities.get(c.localityId)?.name ?? '', hide: 'md' },
               { key: 'orders', label: 'Orders', num: true, value: c => of(c).orders },
@@ -50,7 +50,7 @@ export default function Customers() {
         </Card>
       ) : (
         <Card flush>
-          <DataTable id="tickets" rows={[...db.tickets].sort((a, b) => Number(a.status === 'closed') - Number(b.status === 'closed') || a.dueAt - b.dueAt)} rowKey={t => t.id} onRow={t => setParams({ tab, ticket: t.id })} exportName="tyreit-tickets"
+          <DataTable id="tickets" rows={[...db.tickets].sort((a, b) => Number(a.status === 'closed') - Number(b.status === 'closed') || (a.dueAt ?? a.createdAt) - (b.dueAt ?? b.createdAt))} rowKey={t => t.id} onRow={t => setParams({ tab, ticket: t.id })} exportName="tyreit-tickets"
             filters={[
               { key: 'status', label: 'State', options: ['open', 'waiting', 'escalated', 'closed'].map(s => [s, cap(s)]), get: t => t.status },
               { key: 'priority', label: 'Priority', options: ['urgent', 'high', 'normal'].map(s => [s, cap(s)]), get: t => t.priority },
@@ -60,7 +60,7 @@ export default function Customers() {
               { key: 'customer', label: 'Customer', value: t => l.customers.get(t.customerId)?.name ?? '', hide: 'sm' },
               { key: 'priority', label: 'Priority', value: t => t.priority, render: t => <Badge tone={t.priority === 'urgent' ? 'bad' : t.priority === 'high' ? 'warn' : 'neutral'}>{cap(t.priority)}</Badge> },
               { key: 'status', label: 'State', value: t => cap(t.status) },
-              { key: 'due', label: 'Answer by', value: t => t.dueAt, render: t => <Countdown due={t.dueAt} done={t.status === 'closed' || t.status === 'waiting'} />, hide: 'sm' },
+              { key: 'due', label: 'Answer by', value: t => t.dueAt ?? '', render: t => <Countdown due={t.dueAt} done={t.status === 'closed' || t.status === 'waiting'} />, hide: 'sm' },
               { key: 'owner', label: 'Owner', value: t => l.staff.get(t.assigneeId ?? '')?.name ?? '—', hide: 'md' },
             ]} />
         </Card>
@@ -78,7 +78,7 @@ function Profile({ c, onClose }: { c: Customer; onClose: () => void }) {
   return (
     <Modal title={c.name} side onClose={onClose}>
       <Facts items={[['Phone', c.phone], ['Area', l.localities.get(c.localityId)?.name], ['Customer since', date(c.since)], ['WhatsApp messages', c.consent.whatsapp ? 'Allowed' : 'Not allowed'], ['Marketing', c.consent.marketing ? 'Allowed' : 'Not allowed'], ['First-order offer', c.firstOfferUsed ? 'Used' : 'Still eligible']]} />
-      <div><strong>Vehicles</strong>{c.vehicles.map(v => <p key={v.reg}>{v.model} {v.year} · {v.reg}</p>)}</div>
+      <div><strong>Vehicles</strong>{!c.vehicles.length && <p className="muted">None on record.</p>}{c.vehicles.map(v => <p key={v.reg}>{v.model} {v.year} · {v.reg}</p>)}</div>
       <div><strong>Orders ({orders.length})</strong>{orders.map(o => <div key={o.id} className="check-row"><Link className="link" to={`/orders/${o.id}`}>{o.no}</Link><span className="grow muted small">{when(o.createdAt)}</span><span>{inr(orderTotal(o))}</span><StatusBadge s={o.status} /></div>)}{!orders.length && <p className="muted">None yet.</p>}</div>
       {tickets.length > 0 && <div><strong>Tickets</strong>{tickets.map(t => <div key={t.id} className="check-row"><Link className="link" to={`/customers?ticket=${t.id}`}>{t.no}</Link><span className="grow">{t.subject}</span><Badge>{cap(t.status)}</Badge></div>)}</div>}
     </Modal>
@@ -88,12 +88,12 @@ function Profile({ c, onClose }: { c: Customer; onClose: () => void }) {
 function TicketView({ t, onClose }: { t: Ticket; onClose: () => void }) {
   const l = useLookups(), { db } = l, me = useMe()!
   const [text, setText] = useState(''), [internal, setInternal] = useState(false)
-  const c = l.customers.get(t.customerId)!, o = t.orderId ? l.orders.get(t.orderId) : undefined
+  const c = l.customers.get(t.customerId), o = t.orderId ? l.orders.get(t.orderId) : undefined
   const edit = can(me.role, 'customers.edit')
   const warn = internal ? [] : contentWarnings(text, db.partners)
   return (
     <Modal title={`${t.no}: ${t.subject}`} side onClose={onClose}>
-      <p>{c.name} · {c.phone}{o && <> · <Link className="link" to={`/orders/${o.id}`}>{o.no}</Link></>}</p>
+      <p>{c ? `${c.name} · ${c.phone}` : 'Sender not shown'}{o && <> · <Link className="link" to={`/orders/${o.id}`}>{o.no}</Link></>}</p>
       {edit && (
         <div className="form">
           <Field label="State"><select value={t.status} onChange={e => run(api.updateTicket(t.id, { status: e.target.value as Ticket['status'] }), 'Saved')}>{['open', 'waiting', 'escalated', 'closed'].map(s => <option key={s} value={s}>{s === 'waiting' ? 'Waiting for customer' : cap(s)}</option>)}</select></Field>
@@ -106,7 +106,7 @@ function TicketView({ t, onClose }: { t: Ticket; onClose: () => void }) {
         <>
           <Field label={internal ? 'Staff note' : 'Reply to customer'}><textarea rows={3} value={text} onChange={e => setText(e.target.value)} /></Field>
           {warn.length > 0 && <Note tone="bad">{warn[0]}</Note>}
-          <div className="row"><label className="row grow"><input type="checkbox" checked={internal} onChange={e => setInternal(e.target.checked)} />Staff note only</label><Button variant="primary" disabled={!text.trim() || warn.length > 0} onClick={async () => (await run(api.replyTicket(t.id, text, internal), internal ? 'Note saved' : 'Reply sent (sample)')) && setText('')}>{internal ? 'Save note' : 'Send reply'}</Button></div>
+          <div className="row"><label className="row grow"><input type="checkbox" checked={internal} onChange={e => setInternal(e.target.checked)} />Staff note only</label><Button variant="primary" disabled={!text.trim() || warn.length > 0} onClick={async () => (await run(api.replyTicket(t.id, text, internal), internal ? 'Note saved' : api.sample ? 'Reply sent (sample)' : 'Reply sent')) && setText('')}>{internal ? 'Save note' : 'Send reply'}</Button></div>
         </>
       ) : <Empty title="Your role can read tickets but not reply" />}
     </Modal>
