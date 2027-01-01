@@ -39,4 +39,13 @@ Start `Tyre It Backend` (port 4400, its own README says how), then `npm run dev:
 
 The server decides what each role may do, so some screens offer less than on sample data: fields and buttons the server has no endpoint for are hidden. `src/data/server.ts` turns server records into the shapes in `types.ts`. Change `.env.live` to point somewhere else.
 
+## Put it on Vercel
+
+`vercel.json` holds the build, the single-page rewrite and the security headers; search engines are told to stay out. Before building:
+
+- Set `VITE_API_URL` in the Vercel project to the backend's https address. The build stops without it, because it would otherwise publish the sample data. Changing it needs a new build.
+- Add the dashboard's web address to the backend's `CORS_ORIGINS`.
+
+`npm run build:live` then `npm run preview` tries the built app and its headers against the local backend.
+
 Permission checks here only shape the screens. The server must enforce them.

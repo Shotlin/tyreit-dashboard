@@ -1,5 +1,5 @@
 /* Business rules as pure functions. The backend must enforce the same rules; these drive previews and the mock. */
-import type { Db, Locality, Offer, Order, OrderStatus, Partner, PriceRule, Product, Role, Settings } from './types'
+import type { ClaimStatus, Db, Locality, Offer, Order, OrderStatus, Partner, PriceRule, Product, Role, Settings } from './types'
 
 export const R = (rupees: number) => Math.round(rupees * 100)
 
@@ -106,9 +106,17 @@ export function sameDayPromise(paidAt: number, s: Settings): { sameDay: boolean;
   return { sameDay: false, earliest: next.getTime() }
 }
 
-export const orderTotal = (o: Order) => o.lines.reduce((t, l) => t + l.unit * l.qty, 0) + o.fees.delivery + o.fees.pickup + o.fees.services - o.discount
-export const orderTyres = (o: Order) => o.lines.reduce((t, l) => t + l.qty, 0)
-export const orderCommission = (o: Order) => o.lines.reduce((t, l) => t + (l.unit - l.net) * l.qty, 0)
+/** The server's bill wins: it knows about cancelled parts. */
+export const orderTotal = (o: Order) => o.total ?? o.lines.reduce((t, l) => t + l.unit * l.qty, 0) + o.fees.delivery + o.fees.pickup + o.fees.services - o.discount
+const standing = (o: Order) => o.lines.filter(l => !l.cancelled)
+export const orderTyres = (o: Order) => standing(o).reduce((t, l) => t + l.qty, 0)
+export const orderCommission = (o: Order) => standing(o).reduce((t, l) => t + (l.unit - l.net) * l.qty, 0)
+
+/** Which state a warranty claim may move to, as the backend allows it. */
+export const CLAIM_NEXT: Record<ClaimStatus, ClaimStatus[]> = {
+  submitted: ['reviewing', 'sent_to_maker', 'approved', 'rejected'], reviewing: ['sent_to_maker', 'approved', 'rejected'],
+  sent_to_maker: ['approved', 'rejected'], approved: ['closed'], rejected: ['reviewing', 'closed'], closed: [],
+}
 
 /** ORD-04 state machine. */
 export const NEXT: Record<OrderStatus, OrderStatus[]> = {

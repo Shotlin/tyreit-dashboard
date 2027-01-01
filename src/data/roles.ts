@@ -6,9 +6,9 @@ export type Cap =
   | 'stock.view' | 'stock.adjust' | 'catalogue.edit' | 'pricing.view' | 'pricing.propose' | 'pricing.publish'
   | 'logistics' | 'workshop' | 'customers.view' | 'customers.edit' | 'export.personal' | 'marketing'
   | 'finance.view' | 'finance.prepare' | 'refund.request' | 'reports' | 'team' | 'audit' | 'settings'
-  | 'field.driver' | 'field.workshop'
+  | 'field.driver' | 'field.workshop' | 'warranty'
 
-const OPS: Cap[] = ['overview', 'orders.view', 'orders.act', 'partners.view', 'partners.manage', 'stock.view', 'stock.adjust', 'catalogue.edit', 'pricing.view', 'pricing.propose', 'logistics', 'workshop', 'customers.view', 'customers.edit', 'marketing', 'finance.view', 'refund.request', 'reports', 'field.driver', 'field.workshop']
+const OPS: Cap[] = ['overview', 'orders.view', 'orders.act', 'partners.view', 'partners.manage', 'stock.view', 'stock.adjust', 'catalogue.edit', 'pricing.view', 'pricing.propose', 'logistics', 'workshop', 'customers.view', 'customers.edit', 'marketing', 'finance.view', 'refund.request', 'reports', 'field.driver', 'field.workshop', 'warranty']
 const ACCOUNTS: Cap[] = ['overview', 'orders.view', 'stock.view', 'pricing.view', 'workshop', 'customers.view', 'finance.view', 'finance.prepare', 'refund.request', 'reports']
 const ALL: Cap[] = [...new Set<Cap>([...OPS, 'partners.approve', 'brands.assign', 'pricing.publish', 'export.personal', 'finance.prepare', 'team', 'audit', 'settings'])]
 

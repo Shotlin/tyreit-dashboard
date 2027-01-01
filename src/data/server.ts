@@ -38,7 +38,7 @@ const emptySettings = (): T.Settings => ({
 const emptyDb = (): T.Db => ({
   version: 0, seededAt: Date.now(), ready: false, staff: [], partners: [], brands: [], products: [], offers: [], rules: [], orders: [],
   refunds: [], exceptions: [], tasks: [], drivers: [], services: [], jobs: [], tickets: [], customers: [], localities: [], ledger: [],
-  settlements: [], mismatches: [], banners: [], coupons: [], imports: [], settings: emptySettings(), audit: [],
+  settlements: [], mismatches: [], banners: [], coupons: [], imports: [], settings: emptySettings(), audit: [], claims: [],
 })
 
 export function createServerApi(base: string): DashboardApi {
@@ -81,6 +81,7 @@ export function createServerApi(base: string): DashboardApi {
       ['coupons', false, items('/v1/admin/coupons')],
     ]
     if (role !== 'accounts') office.push(['customers', false, () => http.all('/v1/admin/customers', 2000)], ['tasks', true, items('/v1/admin/tasks')], ['drivers', false, items('/v1/admin/drivers')], ['jobs', true, items('/v1/admin/jobs')])
+    if (role !== 'accounts') office.push(['claims', true, items('/v1/admin/warranty-claims')])
     if (role === 'ops') office.push(['directory', false, items('/v1/admin/staff/directory')])
     if (role !== 'ops') office.push(['ledger', false, () => http.all('/v1/admin/finance/ledger', 5000)], ['settlements', false, items('/v1/admin/finance/settlements')])
     if (role === 'owner') office.push(['staff', false, items('/v1/admin/staff')], ['audit', false, () => http.all('/v1/admin/audit', 500)])
@@ -195,6 +196,8 @@ export function createServerApi(base: string): DashboardApi {
         const at = part.lines.map((l: any) => lines.push({
           id: l.id, productId: l.productId, offerId: listing.get(`${l.productId}|${part.partnerId}`) ?? '', qty: l.qty, unit: l.unitPricePaise,
           net: l.unitNetPaise, mrp: l.mrpPaise,
+          // A part cancelled while the rest of the order goes on.
+          cancelled: part.status === 'cancelled' && o.status !== 'cancelled',
         }) - 1)
         return {
           id: part.id, partnerId: part.partnerId, lines: at, status: part.status, held: part.held, rejectReason: part.rejectReason ?? undefined,
@@ -210,7 +213,7 @@ export function createServerApi(base: string): DashboardApi {
         localityId: o.address?.localityId ?? '', address: addressText(o.address), lines, subOrders,
         location: o.location ? { lat: o.location.lat, lng: o.location.lng, source: 'app' as const, at: createdAt } : undefined,
         vehicle: o.vehicle ? [o.vehicle.label, o.vehicle.year, o.vehicle.plate].filter(Boolean).join(' · ') : undefined,
-        due: o.duePaise, invoices: o.invoices.map((v: any) => ({ label: v.label, amount: v.amountPaise, number: v.number ?? undefined, url: v.url ?? undefined })),
+        due: o.duePaise, total: o.bill.totalPaise, invoices: o.invoices.map((v: any) => ({ label: v.label, amount: v.amountPaise, number: v.number ?? undefined, url: v.url ?? undefined })),
         fees: { delivery: o.service === 'delivery' ? o.bill.serviceFeePaise : 0, pickup: o.service === 'pickup' ? o.bill.serviceFeePaise : 0, services: o.bill.fittingPaise + o.bill.extrasPaise },
         discount: o.bill.couponPaise ?? 0,
         payment: { status: o.paymentStatus, method: '', ref: '', paidAt: ms(o.events.find((e: any) => e.code === 'paid')?.at) || undefined },
@@ -323,7 +326,8 @@ export function createServerApi(base: string): DashboardApi {
     })
     out.settlements = (raw.settlements ?? []).map((x: any): T.Settlement => ({
       id: x.id, partnerId: x.partnerId, amount: x.amountPaise, orderIds: [numberToId.get(x.orderNumber) ?? x.orderNumber],
-      dueAt: ms(x.createdAt) + (out.partners.find(p => p.id === x.partnerId)?.settlementDays ?? 2) * DAY,
+      dueAt: x.expectedOn ? slotAt(x.expectedOn) : ms(x.createdAt) + (out.partners.find(p => p.id === x.partnerId)?.settlementDays ?? 2) * DAY,
+      hold: x.holdText ?? undefined,
       status: x.status === 'settled' ? 'paid' : x.status === 'failed' ? 'on_hold' : x.status === 'processing' ? 'processing' : 'scheduled',
       bankRef: x.reference ?? undefined,
     }))
@@ -334,6 +338,12 @@ export function createServerApi(base: string): DashboardApi {
     out.imports = (raw.imports ?? []).map((x: any): T.ImportBatch => ({
       id: x.id, at: ms(x.createdAt), by: '', file: `${x.rows} product${x.rows === 1 ? '' : 's'}`, rows: x.rows, errors: x.errors.length, products: [],
       status: x.status === 'applied' ? 'approved' : x.status,
+    }))
+    out.claims = (raw.claims ?? []).map((x: any): T.Claim => ({
+      id: x.id, no: x.number, at: ms(x.at), status: x.status, partnerName: x.partnerName, tyre: x.tyreName, size: x.size ?? undefined, weekCode: x.weekCode ?? undefined,
+      serial: x.serial ?? undefined, damage: x.damage, notes: x.notes ?? undefined, orderNo: x.orderNumber ?? undefined,
+      customer: x.customerName || x.customerPhone ? { name: x.customerName ?? undefined, phone: x.customerPhone ?? undefined } : undefined,
+      photos: x.photos.map((p: any) => p.url), history: x.history.map((h: any) => ({ at: ms(h.at), status: h.status, note: h.note ?? undefined })),
     }))
     const names = new Map(staff.map(u => [u.id, u.name]))
     out.audit = (raw.audit ?? []).map((a: any): T.Audit => ({
@@ -377,8 +387,9 @@ export function createServerApi(base: string): DashboardApi {
   return {
     sample: false,
     serverAuth: {
-      async password(phone, password): Promise<Challenge> {
+      async password(phone, password): Promise<Challenge | T.Staff> {
         const r = await http.post('/v1/auth/staff/login', { phone: phoneIn(phone), password })
+        if (r.accessToken) return signedIn(r)
         return { id: r.challengeId, kind: 'staff', devCode: r.devCode }
       },
       async phoneCode(phone): Promise<Challenge> {
@@ -634,6 +645,7 @@ export function createServerApi(base: string): DashboardApi {
       }))
     }),
 
+    moveClaim: (id, status, note) => act(async () => { await http.post(`/v1/admin/warranty-claims/${id}/status`, clean({ status, note })) }),
     setSettlement: (id, status, bankRef) => act(async () => {
       if (status === 'scheduled') fail('A payout cannot go back to scheduled.')
       await http.post(`/v1/admin/finance/settlements/${id}/mark`, clean({ status: status === 'paid' ? 'settled' : status === 'on_hold' ? 'failed' : 'processing', reference: bankRef?.trim() }))

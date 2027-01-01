@@ -63,7 +63,7 @@ export default function OrderDetail() {
             <div className="table-scroll"><table>
               <thead><tr><th>Item</th><th className="num">Qty</th><th className="num hide-sm">M.R.P.</th><th className="num">Price</th><th className="num hide-sm">Partner net</th><th className="num">Line total</th></tr></thead>
               <tbody>{o.lines.map((x, i) => (
-                <tr key={i}><td><strong>{productName(l.products.get(x.productId), l)}</strong><span className="sub">{l.products.get(x.productId)?.sku} · {cap(l.products.get(x.productId)?.condition ?? '')}</span></td>
+                <tr key={i}><td><strong>{productName(l.products.get(x.productId), l)}</strong><span className="sub">{l.products.get(x.productId)?.sku} · {cap(l.products.get(x.productId)?.condition ?? '')}</span>{x.cancelled && <Badge tone="bad">Cancelled</Badge>}</td>
                   <td className="num">{x.qty}</td><td className="num strike hide-sm">{inr(x.mrp)}</td><td className="num">{inr(x.unit)}<span className="sub">{x.mrp > x.unit ? `${Math.round(((x.mrp - x.unit) / x.mrp) * 100)}% off` : 'At M.R.P.'}</span></td>
                   <td className="num hide-sm">{inr(x.net)}<span className="sub">+{inr(x.unit - x.net)}</span></td><td className="num">{inr(x.unit * x.qty)}</td></tr>
               ))}</tbody>

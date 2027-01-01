@@ -7,6 +7,21 @@ export type Session = { accessToken: string; refreshToken: string; user: ServerU
 
 const KEY = 'tyreit.dash.session'
 
+/** Phone photos run to many megabytes; hosts refuse bodies that large, and a proof needs far less. */
+async function shrink(file: File): Promise<File> {
+  if (!file.type.startsWith('image/') || file.size < 900_000) return file
+  try {
+    const picture = await createImageBitmap(file)
+    const scale = Math.min(1, 1600 / Math.max(picture.width, picture.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(picture.width * scale)
+    canvas.height = Math.round(picture.height * scale)
+    canvas.getContext('2d')!.drawImage(picture, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob | null>(done => canvas.toBlob(done, 'image/jpeg', 0.82))
+    return blob ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file
+  } catch { return file }
+}
+
 export function createHttp(base: string, onSignedOut: () => void) {
   let session: Session | null = null
   try { session = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') } catch { session = null }
@@ -69,7 +84,7 @@ export function createHttp(base: string, onSignedOut: () => void) {
     put: <T = any>(path: string, body: unknown) => request<T>('PUT', path, body),
     patch: <T = any>(path: string, body: unknown) => request<T>('PATCH', path, body),
     del: <T = any>(path: string) => request<T>('DELETE', path),
-    upload: async (file: File) => (await request<{ fileId: string }>('POST', '/v1/files?purpose=proof', undefined, file)).fileId,
+    upload: async (file: File) => (await request<{ fileId: string }>('POST', '/v1/files?purpose=proof', undefined, await shrink(file))).fileId,
     /** Follows nextCursor, newest first, up to a ceiling so a large history cannot stall the screen. */
     async all<T = any>(path: string, max = 1000): Promise<T[]> {
       const out: T[] = []

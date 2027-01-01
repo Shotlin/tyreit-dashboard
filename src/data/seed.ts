@@ -2,7 +2,7 @@
 import { R, deliveryFee, distanceKm, orderCommission, orderTotal, resolvePrice, sameDayPromise } from './rules'
 import type * as T from './types'
 
-export const DB_VERSION = 8
+export const DB_VERSION = 9
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR
 
 /** What a driver sees on a task, without having to read the order. */
@@ -318,6 +318,10 @@ export function seed(now = Date.now()): T.Db {
     { id: 'au-2', at: now - 26 * HOUR, actorId: 'u-ops', actor: 'Neha Tiwari', role: 'ops', area: 'Pricing', action: 'Proposed price rule', target: 'JK Tyre brand default', before: '11%', after: '14%' },
   ]
   return {
+    claims: [
+      { id: 'wc-1', no: 'WC1001', at: now - 26 * 3600000, status: 'submitted', partnerName: partners[1].name, tyre: `${products[0].name}`, size: products[0].size, weekCode: '3526', damage: 'bulge', notes: 'Bulge on the outer sidewall after two weeks.', photos: [], history: [{ at: now - 26 * 3600000, status: 'submitted' }] },
+      { id: 'wc-2', no: 'WC1000', at: now - 9 * 86400000, status: 'sent_to_maker', partnerName: partners[2].name, tyre: `${products[1].name}`, size: products[1].size, damage: 'tread_separation', photos: [], history: [{ at: now - 9 * 86400000, status: 'submitted' }, { at: now - 7 * 86400000, status: 'sent_to_maker' }] },
+    ],
     version: DB_VERSION, seededAt: now, staff, partners, brands, products, offers, rules, orders, refunds, exceptions, tasks, drivers, services, jobs, tickets, customers,
     localities, ledger, settlements, mismatches, banners, coupons, imports: [], settings, audit,
   }

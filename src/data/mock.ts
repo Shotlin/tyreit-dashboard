@@ -2,7 +2,7 @@
    It applies the same checks the backend must, so the screens behave like the real thing. */
 import type { DashboardApi } from './api'
 import { can, type Cap } from './roles'
-import { NEXT, R, canMove, changeDifference, contentWarnings, nearestPartner, orderTotal, parseLocation, refundAllowed, resolvePrice, sameDayPromise } from './rules'
+import { CLAIM_NEXT, NEXT, R, canMove, changeDifference, contentWarnings, nearestPartner, orderTotal, parseLocation, refundAllowed, resolvePrice, sameDayPromise } from './rules'
 import { DB_VERSION, seed, taskFacts } from './seed'
 import type * as T from './types'
 
@@ -557,6 +557,14 @@ export function createMockApi(): DashboardApi {
       if ((status === 'received' || status === 'completed') && t.type === 'tyre_transfer' && canMove(o.status, 'ready')) o.status = 'ready'
       stamp(o, `${t.type.replaceAll('_', ' ')}: ${status.replaceAll('_', ' ')}`, u.name)
       log(u, 'Logistics', `Task ${status.replaceAll('_', ' ')}`, o.no, { reason: extra?.failReason })
+      commit()
+    },
+    async moveClaim(id, status, note) {
+      const u = need('warranty'), c = db.claims.find(x => x.id === id) ?? fail('That claim was not found.')
+      if (!CLAIM_NEXT[c.status].includes(status)) fail('This claim cannot move to that state.')
+      if (status === 'rejected' && !note) fail('Say why the claim is not accepted.')
+      db.claims = db.claims.map(x => (x.id === id ? { ...x, status, history: [...x.history, { at: Date.now(), status, note: note || undefined }] } : x))
+      log(u, 'Warranty', 'Moved warranty claim', c.no)
       commit()
     },
     async saveDriver(d) {

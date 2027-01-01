@@ -17,7 +17,8 @@ export type ReconcileResult = { checked: number; issues: { kind: string; ref: st
 export type Challenge = { id: string; kind: 'staff' | 'phone'; devCode?: string }
 /** Real sign-in. Owner, operations and accounts use a password then a code; drivers and technicians a phone code. */
 export type ServerAuth = {
-  password(phone: string, password: string): Promise<Challenge>
+  /** A demo server signs office roles in at once, without the second step. */
+  password(phone: string, password: string): Promise<Challenge | T.Staff>
   phoneCode(phone: string): Promise<Challenge>
   verify(challenge: Challenge, code: string): Promise<T.Staff>
 }
@@ -85,6 +86,7 @@ export interface DashboardApi {
   assignTasks(taskIds: string[], driverId: string): Promise<void>
   updateTask(taskId: string, status: T.TaskStatus, extra?: { custody?: T.Custody; failReason?: string; otp?: string; photos?: File[]; odometer?: number }): Promise<void>
   saveDriver(d: T.Driver): Promise<void>
+  moveClaim(id: string, status: T.ClaimStatus, note: string): Promise<void>
   saveLocality(l: T.Locality): Promise<void>
   setLocalitiesServed(ids: string[], served: boolean): Promise<void>
   importLocalities(rows: T.Locality[]): Promise<void>

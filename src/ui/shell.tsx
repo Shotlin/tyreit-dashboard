@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Activity, AlertTriangle, BarChart3, Bell, Boxes, Car, ClipboardList, FileText, Gauge, IndianRupee, LogOut, Megaphone, Menu, Package,
+  Activity, AlertTriangle, BadgeCheck, BarChart3, Bell, Boxes, Car, ClipboardList, FileText, Gauge, IndianRupee, LogOut, Megaphone, Menu, Package,
   Search, Settings as Cog, ShieldCheck, Store, Tags, Truck, Users, UsersRound, Wrench,
 } from 'lucide-react'
 import { api, useDb, useMe } from '../data'
@@ -11,7 +11,7 @@ import { isPaid } from '../data/rules'
 import { Logo } from './logo'
 import { Countdown, Note } from './kit'
 
-type Item = { to: string; label: string; icon: typeof Gauge; cap: Cap; count?: 'orders' | 'exceptions' | 'refunds' | 'tickets' | 'partners' }
+type Item = { to: string; label: string; icon: typeof Gauge; cap: Cap; count?: 'orders' | 'exceptions' | 'refunds' | 'tickets' | 'partners' | 'claims' }
 export const NAV: [string, Item[]][] = [
   ['Today', [
     { to: '/', label: 'Overview', icon: Gauge, cap: 'overview' },
@@ -28,6 +28,7 @@ export const NAV: [string, Item[]][] = [
   ['Operations', [
     { to: '/logistics', label: 'Logistics', icon: Truck, cap: 'logistics' },
     { to: '/workshop', label: 'Workshop', icon: Wrench, cap: 'workshop' },
+    { to: '/warranty', label: 'Warranty claims', icon: BadgeCheck, cap: 'warranty', count: 'claims' },
     { to: '/field/driver', label: 'Driver screen', icon: Car, cap: 'field.driver' },
     { to: '/field/workshop', label: 'Bay screen', icon: Wrench, cap: 'field.workshop' },
   ]],
@@ -52,6 +53,7 @@ export function useCounts() {
     refunds: db.refunds.filter(r => r.status === 'awaiting_approval').length,
     tickets: db.tickets.filter(t => t.status === 'open' || t.status === 'escalated').length,
     partners: db.partners.filter(p => p.status === 'pending_review').length,
+    claims: db.claims.filter(c => c.status === 'submitted').length,
   }), [db])
 }
 

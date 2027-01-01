@@ -64,7 +64,7 @@ export type OrderStatus =
   | 'awaiting_confirmation' | 'awaiting_payment' | 'confirmed' | 'in_progress'
   | 'out_for_delivery' | 'ready' | 'fulfilled' | 'completed' | 'cancelled' | 'expired'
 
-export type OrderLine = { id?: ID; productId: ID; offerId: ID; qty: number; unit: number; net: number; mrp: number }
+export type OrderLine = { id?: ID; productId: ID; offerId: ID; qty: number; unit: number; net: number; mrp: number; cancelled?: boolean }
 export type SubOrder = {
   id: ID; partnerId: ID; lines: number[]; accepted: boolean | null; invoiceNo?: string
   /** Server part status, held flag and the partner's reason for refusing. */
@@ -85,7 +85,7 @@ export type Order = {
   timeline: { at: number; label: string; by: string }[]
   request?: ChangeRequest
   /** From the server only: what the customer still owes, their vehicle and the invoices. */
-  due?: number; vehicle?: string; invoices?: { label: string; amount: number; number?: string; url?: string }[]
+  due?: number; total?: number; vehicle?: string; invoices?: { label: string; amount: number; number?: string; url?: string }[]
 }
 
 export type Refund = {
@@ -153,6 +153,14 @@ export type LedgerEntry = { id: ID; at: number; orderId: ID; partnerId?: ID; typ
 export type Settlement = {
   id: ID; partnerId: ID; amount: number; orderIds: ID[]; dueAt: number
   status: 'scheduled' | 'processing' | 'paid' | 'on_hold'; bankRef?: string
+  /** Why the server will not pay this yet. */
+  hold?: string
+}
+export type ClaimStatus = 'submitted' | 'reviewing' | 'sent_to_maker' | 'approved' | 'rejected' | 'closed'
+export type Claim = {
+  id: ID; no: string; at: number; status: ClaimStatus; partnerName: string; tyre: string; size?: string; weekCode?: string; serial?: string
+  damage: string; notes?: string; orderNo?: string; customer?: { name?: string; phone?: string }; photos: string[]
+  history: { at: number; status: ClaimStatus; note?: string }[]
 }
 export type Mismatch = { id: ID; at: number; orderId: ID; what: string; gateway: number; ledger: number; status: 'open' | 'adjusted'; note?: string }
 
@@ -193,5 +201,5 @@ export type Db = {
   orders: Order[]; refunds: Refund[]; exceptions: Exception[]; tasks: Task[]; drivers: Driver[]; services: Service[]
   jobs: Job[]; tickets: Ticket[]; customers: Customer[]; localities: Locality[]; ledger: LedgerEntry[]
   settlements: Settlement[]; mismatches: Mismatch[]; banners: Banner[]; coupons: Coupon[]; imports: ImportBatch[]
-  settings: Settings; audit: Audit[]
+  settings: Settings; audit: Audit[]; claims: Claim[]
 }

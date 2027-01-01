@@ -17,6 +17,7 @@ import Pricing from './screens/Pricing'
 import Logistics from './screens/Logistics'
 import Workshop from './screens/Workshop'
 import Customers from './screens/Customers'
+import Warranty from './screens/Warranty'
 import Marketing from './screens/Marketing'
 import Finance from './screens/Finance'
 import Reports from './screens/Reports'
@@ -55,6 +56,7 @@ export default function App() {
                 <Route path="pricing" element={g('pricing.view', <Pricing />)} />
                 <Route path="logistics" element={g('logistics', <Logistics />)} />
                 <Route path="workshop" element={g('workshop', <Workshop />)} />
+                <Route path="warranty" element={g('warranty', <Warranty />)} />
                 <Route path="customers" element={g('customers.view', <Customers />)} />
                 <Route path="marketing" element={g('marketing', <Marketing />)} />
                 <Route path="finance" element={g('finance.view', <Finance />)} />

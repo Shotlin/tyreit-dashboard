@@ -20,7 +20,11 @@ function ServerLogin() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    if (!sent) await run((async () => setSent(await (kind === 'office' ? auth.password(phone, password) : auth.phoneCode(phone))))())
+    if (!sent) await run((async () => {
+      const r = await (kind === 'office' ? auth.password(phone, password) : auth.phoneCode(phone))
+      if ('role' in r) go(home(r.role))
+      else setSent(r)
+    })())
     else await run((async () => { const u = await auth.verify(sent, code); go(home(u.role)) })())
     setBusy(false)
   }
@@ -34,7 +38,7 @@ function ServerLogin() {
         <Field label="Mobile number"><input inputMode="tel" autoComplete="username" value={phone} disabled={!!sent} onChange={e => setPhone(e.target.value)} placeholder="10-digit number" /></Field>
         {kind === 'office' && !sent && <Field label="Password"><input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>}
         {sent && (
-          <Field label={kind === 'office' ? '6-digit code from your authenticator' : 'Code sent to your phone'} hint={sent.devCode && <>Test server code: <button type="button" className="link" onClick={() => setCode(sent.devCode!)}>{sent.devCode} (fill it in)</button></>}>
+          <Field label={kind === 'office' ? '6-digit code from your authenticator' : 'Sign-in code'} hint={import.meta.env.DEV && sent.devCode && <>Test server code: <button type="button" className="link" onClick={() => setCode(sent.devCode!)}>{sent.devCode} (fill it in)</button></>}>
             <input inputMode="numeric" autoComplete="one-time-code" autoFocus maxLength={8} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
           </Field>
         )}
