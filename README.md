@@ -1,5 +1,7 @@
 # Tyre It Dashboard
 
+**To install the whole system on a server, follow [DEPLOY.md in tyreit-backend](https://github.com/Shotlin/tyreit-backend/blob/main/docs/DEPLOY.md).** It is a test system today; [LAUNCH.md](https://github.com/Shotlin/tyreit-backend/blob/main/docs/LAUNCH.md) lists what real orders still need.
+
 The master admin web app for Tyre It, with the driver and workshop-bay screens. React and TypeScript.
 
 It runs two ways: on **sample data kept in the browser** (no server needed), or **connected to Tyre It Backend**. No order, payment, message or partner in either is real.

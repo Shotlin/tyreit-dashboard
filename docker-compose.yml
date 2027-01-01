@@ -1,0 +1,9 @@
+#   VITE_API_URL=https://api.example.com docker compose up -d --build --wait
+name: tyreit-dashboard
+services:
+  web:
+    build: { context: ., args: { VITE_API_URL: "${VITE_API_URL:?the backend address}" } }
+    image: tyreit-dashboard
+    # Only this machine can reach it: a web server with HTTPS goes in front.
+    ports: ["127.0.0.1:${DASHBOARD_PORT:-5200}:80"]
+    restart: unless-stopped
