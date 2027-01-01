@@ -389,7 +389,7 @@ export function createServerApi(base: string): DashboardApi {
     serverAuth: {
       async password(phone, password): Promise<Challenge | T.Staff> {
         const r = await http.post('/v1/auth/staff/login', { phone: phoneIn(phone), password })
-        if (r.accessToken) return signedIn(r)
+        if (r.session) return signedIn(r.session)
         return { id: r.challengeId, kind: 'staff', devCode: r.devCode }
       },
       async phoneCode(phone): Promise<Challenge> {
